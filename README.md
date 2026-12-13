@@ -15,6 +15,23 @@ book, P&L, charges and habits.
 | **P&L analysis** | Every fill matched FIFO into round trips → net P&L after estimated charges, win rate, profit factor, expectancy, equity curve, drawdown, streaks, P&L by month / weekday / symbol / instrument / holding period / intraday vs positional / long vs short, and an indicative tax-head split. |
 | **Insights** | Plain-language callouts: break-even win rate vs actual, holding losers longer than winners, charges eating profits, overtrading on busy days, loss concentration in a few symbols, best/worst weekday. |
 | **Trade log** | Every round trip with entry/exit, holding time, gross, charges and net. CSV export. |
+| **Algo trading** | Multi-timeframe price-action strategy (weekly bias → daily PDH/PDL → 15-minute entry) with a **backtest** on Kite historical data and **paper trading** on live prices. Simulation only — never places orders. |
+
+### Algo trading (simulation only)
+
+Strategy (`src/lib/strategy.ts`), every rule configurable in the UI:
+
+1. **Weekly bias** — the last completed week closing above the prior week's high makes the bias bullish; closing below its low makes it bearish; otherwise it carries over.
+2. **Daily** — the same rule on daily candles as confirmation, plus the previous day's high/low (PDH/PDL) as key levels.
+3. **15-minute entry** in the bias direction: a candle closing through PDH/PDL, or an inside-bar breakout. Stop at the signal candle (or a fixed %), target as an R multiple, position sized from ₹ risk per trade, squared off intraday.
+
+Only completed higher-timeframe candles are used (tested: no look-ahead). Backtest and paper trading
+run the same deterministic simulator, so a paper trade always matches what the backtest would have done.
+
+- **Backtest** pulls daily + 15-minute candles via `/api/kite/candles` (Kite historical API) and scores trades with the same P&L/charges engine as the analysis tab.
+- **Paper trading** re-checks live prices every minute *while the browser tab is open* and logs the orders the strategy would place. In demo mode it replays the last three sessions of synthetic data.
+- Needs **market-data and historical-data access** on your Kite Connect app.
+- **Why no live orders:** Zerodha requires order API calls to come from a static IP registered on the Kite app, which Vercel doesn't provide, and SEBI's retail algo rules may require broker/exchange approval. Live execution would need a separate always-on server with a static IP.
 
 ### Why there's a tradebook upload
 

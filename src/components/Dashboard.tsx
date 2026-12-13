@@ -7,6 +7,7 @@ import type { KiteHolding, KiteMargins, KiteOrder, KitePosition, KiteProfile, Ki
 import { mergeTrades, parseConsoleTradebook } from "@/lib/tradebook";
 import type { Trade } from "@/lib/types";
 import AccountTab from "./AccountTab";
+import AlgoTab from "./AlgoTab";
 import AnalysisTab from "./AnalysisTab";
 import TradesTab from "./TradesTab";
 import Upload from "./Upload";
@@ -20,7 +21,7 @@ export interface Overview {
   trades: KiteTrade[];
 }
 
-type Tab = "analysis" | "account" | "trades";
+type Tab = "analysis" | "account" | "trades" | "algo";
 
 const storageKey = (userId: string) => `tradelens:trades:${userId}`;
 
@@ -125,6 +126,7 @@ export default function Dashboard({ demo, userId, userName }: { demo: boolean; u
               ["analysis", "P&L analysis"],
               ["account", "Account & positions"],
               ["trades", "Trade log"],
+              ["algo", "Algo trading"],
             ] as [Tab, string][]
           ).map(([key, label]) => (
             <button key={key} role="tab" className="tab" aria-selected={tab === key} onClick={() => setTab(key)}>
@@ -158,6 +160,10 @@ export default function Dashboard({ demo, userId, userName }: { demo: boolean; u
             <div className="empty">Loading your account from Zerodha…</div>
           ))}
         {tab === "trades" && <TradesTab trades={allTrades} />}
+        {/* Kept mounted so a running paper-trading session survives tab switches. */}
+        <div hidden={tab !== "algo"}>
+          <AlgoTab demo={demo} />
+        </div>
       </main>
     </>
   );
