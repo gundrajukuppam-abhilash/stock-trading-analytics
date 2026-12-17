@@ -7,6 +7,8 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
+  ComposedChart,
+  Line,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
@@ -14,6 +16,7 @@ import {
   YAxis,
 } from "recharts";
 import type { DailyPoint, GroupStat } from "@/lib/analytics";
+import type { Bucket, YearStat } from "@/lib/nifty-stats";
 import { fmtDate, inrCompact, inrSigned, pct } from "@/lib/format";
 
 const AXIS = { stroke: "var(--text-2)", fontSize: 11, tickLine: false, axisLine: false } as const;
@@ -189,6 +192,75 @@ export function GroupBars({
         <Bar dataKey="pnl" maxBarSize={18}>
           {cells}
         </Bar>
+      </BarChart>
+    </ResponsiveContainer>
+  );
+}
+
+const pctTick = (v: number) => `${+(v * 100).toFixed(2)}%`;
+
+/** Histogram of period returns, with the count a normal distribution of the same σ would give drawn as a line. */
+export function ReturnHistogram({ data, total, noun }: { data: Bucket[]; total: number; noun: string }) {
+  const fill = (b: Bucket) => (b.to <= 0 ? "var(--loss)" : b.from >= 0 ? "var(--profit)" : "var(--text-2)");
+  return (
+    <ResponsiveContainer width="100%" height={260}>
+      <ComposedChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 8 }} barCategoryGap={2}>
+        <CartesianGrid vertical={false} stroke="var(--grid)" />
+        <XAxis dataKey="label" {...AXIS} interval="preserveStartEnd" minTickGap={4} />
+        <YAxis {...AXIS} width={48} allowDecimals={false} />
+        <Tooltip
+          cursor={{ fill: "var(--grid)" }}
+          content={({ active, payload }) => {
+            if (!active || !payload?.length) return null;
+            const b = payload[0].payload as Bucket;
+            return (
+              <Tip
+                title={b.range}
+                rows={[
+                  [`${noun}s`, `${b.count.toLocaleString("en-IN")} (${pct(b.count / total, 1)})`],
+                  ["If moves were normal", `${Math.round(b.normal).toLocaleString("en-IN")} (${pct(b.normal / total, 1)})`],
+                ]}
+              />
+            );
+          }}
+        />
+        <Bar dataKey="count" maxBarSize={48} radius={[4, 4, 0, 0]}>
+          {data.map((b) => (
+            <Cell key={b.label} fill={fill(b)} />
+          ))}
+        </Bar>
+        <Line type="monotone" dataKey="normal" stroke="var(--text)" strokeWidth={2} strokeDasharray="5 4" dot={false} activeDot={false} isAnimationActive={false} />
+      </ComposedChart>
+    </ResponsiveContainer>
+  );
+}
+
+/** Standard deviation of period returns for each calendar year. */
+export function YearlySigma({ data, noun, adjective }: { data: YearStat[]; noun: string; adjective: string }) {
+  return (
+    <ResponsiveContainer width="100%" height={220}>
+      <BarChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 8 }} barCategoryGap={2}>
+        <CartesianGrid vertical={false} stroke="var(--grid)" />
+        <XAxis dataKey="year" {...AXIS} minTickGap={12} />
+        <YAxis {...AXIS} tickFormatter={pctTick} width={48} />
+        <Tooltip
+          cursor={{ fill: "var(--grid)" }}
+          content={({ active, payload }) => {
+            if (!active || !payload?.length) return null;
+            const y = payload[0].payload as YearStat;
+            return (
+              <Tip
+                title={y.year}
+                rows={[
+                  [`σ of ${adjective} moves`, pct(y.stdev, 2)],
+                  [`Average ${noun} move`, `±${pct(y.meanAbs, 2)}`],
+                  ["Nifty that year", `${y.ret > 0 ? "+" : ""}${pct(y.ret, 1)}`, cls(y.ret)],
+                ]}
+              />
+            );
+          }}
+        />
+        <Bar dataKey="stdev" fill="var(--series-1)" maxBarSize={28} radius={[4, 4, 0, 0]} />
       </BarChart>
     </ResponsiveContainer>
   );
