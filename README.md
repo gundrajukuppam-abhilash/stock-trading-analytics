@@ -16,6 +16,7 @@ book, P&L, charges and habits.
 | **Insights** | Plain-language callouts: break-even win rate vs actual, holding losers longer than winners, charges eating profits, overtrading on busy days, loss concentration in a few symbols, best/worst weekday. |
 | **Trade log** | Every round trip with entry/exit, holding time, gross, charges and net. CSV export. |
 | **Algo trading** | Multi-timeframe price-action strategy (weekly bias → daily PDH/PDL → 15-minute entry) with a **backtest** on Kite historical data and **paper trading** on live prices. Simulation only — never places orders. |
+| **Nifty analysis** (no login) | Public page at `/nifty`, also a dashboard tab. Daily, weekly and monthly Nifty 50 moves since Sep 2007: standard deviation (σ) in % and in points at today's level, a plain-language σ explainer, histogram vs a bell curve, how often moves stay inside ±1/2/3σ, the expected range from the last close, σ by year, and the biggest rises and falls. |
 
 ### Algo trading (simulation only)
 
@@ -32,6 +33,14 @@ run the same deterministic simulator, so a paper trade always matches what the b
 - **Paper trading** re-checks live prices every minute *while the browser tab is open* and logs the orders the strategy would place. In demo mode it replays the last three sessions of synthetic data.
 - Needs **market-data and historical-data access** on your Kite Connect app.
 - **Why no live orders:** Zerodha requires order API calls to come from a static IP registered on the Kite app, which Vercel doesn't provide, and SEBI's retail algo rules may require broker/exchange approval. Live execution would need a separate always-on server with a static IP.
+
+### Nifty analysis (no login)
+
+`/api/nifty/history` is public and fetches the full NIFTY 50 daily history from Yahoo Finance's chart
+endpoint (`^NSEI`), cached for 6 hours on the server and CDN, so it needs no Kite keys. All statistics are computed in the browser
+(`src/lib/nifty-stats.ts`): moves are close-to-close against the previous period's close, weeks run Mon–Fri,
+months are calendar months, and σ is the sample standard deviation. Yahoo's history starts on 17 Sep 2007;
+Nifty data back to 1990 is published at niftyindices.com but isn't included yet.
 
 ### Why there's a tradebook upload
 

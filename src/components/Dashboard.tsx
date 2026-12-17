@@ -9,6 +9,7 @@ import type { Trade } from "@/lib/types";
 import AccountTab from "./AccountTab";
 import AlgoTab from "./AlgoTab";
 import AnalysisTab from "./AnalysisTab";
+import NiftyTab from "./NiftyTab";
 import TradesTab from "./TradesTab";
 import Upload from "./Upload";
 
@@ -21,7 +22,7 @@ export interface Overview {
   trades: KiteTrade[];
 }
 
-type Tab = "analysis" | "account" | "trades" | "algo";
+type Tab = "analysis" | "account" | "trades" | "algo" | "nifty";
 
 const storageKey = (userId: string) => `tradelens:trades:${userId}`;
 
@@ -127,6 +128,7 @@ export default function Dashboard({ demo, userId, userName }: { demo: boolean; u
               ["account", "Account & positions"],
               ["trades", "Trade log"],
               ["algo", "Algo trading"],
+              ["nifty", "Nifty analysis"],
             ] as [Tab, string][]
           ).map(([key, label]) => (
             <button key={key} role="tab" className="tab" aria-selected={tab === key} onClick={() => setTab(key)}>
@@ -164,6 +166,7 @@ export default function Dashboard({ demo, userId, userName }: { demo: boolean; u
         <div hidden={tab !== "algo"}>
           <AlgoTab demo={demo} />
         </div>
+        {tab === "nifty" && <NiftyTab />}
       </main>
     </>
   );

@@ -11,6 +11,9 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
         <div className="container">
           <span className="brand">TradeLens</span>
           <span className="spacer" />
+          <Link className="btn btn-sm" href="/nifty">
+            Nifty analysis
+          </Link>
           {session ? (
             <Link className="btn btn-sm" href="/dashboard">
               Dashboard
@@ -38,6 +41,9 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
             )}
             <Link className="btn btn-lg" href="/dashboard?demo=1">
               Try with sample data
+            </Link>
+            <Link className="btn btn-lg" href="/nifty">
+              Nifty analysis (no login)
             </Link>
           </div>
         </section>
