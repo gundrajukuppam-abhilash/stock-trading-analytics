@@ -290,7 +290,8 @@ export function tomorrowPlan(
   records: Partial<Record<string, SetupRecord[]>> | null,
   f: Frame = NIFTY_15M,
   opt: OptionSpec = NIFTY_OPTIONS,
-  side: Side | null = null,
+  /** "none": a flat day, no call. */
+  side: Side | null | "none" = null,
 ): { day: string; scenarios: Scenario[] } {
   const last = bars[bars.length - 1];
   const day = nextSession(last.day);
@@ -304,7 +305,8 @@ export function tomorrowPlan(
   const adr = f.intraday ? avgDailyRange(bars, day) : null;
   const scenarios = opens.map(([kind, open, share]) => {
     const sz = { ...s, premiumOverride: null };
-    const r = bestTrade(channels, open, x, day, f.tradeFrom, sz, vix, records, f, opt, side, { low: open, high: open, adr });
+    const r = bestTrade(channels, open, x, day, f.tradeFrom, sz, vix, records, f, opt, side === "none" ? null : side, { low: open, high: open, adr });
+    if (side === "none") return { kind, open, share, notes: r.notes, best: null, others: [], calls: [] };
     return { kind, open, share, ...r, calls: r.best ? [r.best] : [] };
   });
   return { day, scenarios };

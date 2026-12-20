@@ -310,7 +310,7 @@ function Wait({ next, trades, sym, lean }: { next: boolean; trades: NextTrade[];
     <div>
       <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 2 }}>
         ◆ {next ? "Next session" : "Wait"}
-        {trades.length > 1 ? " · whichever triggers" : trades.length ? "" : " · no call yet"}
+        {trades.length > 1 ? " · whichever triggers" : trades.length ? "" : lean?.lean === "flat" ? " · no call on a flat day" : " · no call yet"}
         <LeanTag lean={lean} />
       </div>
       {trades.map((t, k) => (
@@ -370,7 +370,7 @@ export function ScenarioPanel({
       {sc.calls.length ? (
         sc.calls.map((t, k) => <Call key={t.side} t={t} sym={ctx.sym} first={k === 0} />)
       ) : (
-        <div style={{ fontWeight: 700 }}>No call</div>
+        <div style={{ fontWeight: 700 }}>No call{ctx.lean?.lean === "flat" ? " · flat day" : ""}</div>
       )}
       {lastDay && lastDay.trades > 0 && (
         <div className="muted" style={{ marginTop: 4 }}>

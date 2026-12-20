@@ -90,3 +90,12 @@ describe("grade", () => {
     expect(sc[1]).toMatchObject({ name: "OR BREAK UP", expectancy: -50 });
   });
 });
+
+describe("flat day", () => {
+  it("takes no trades when the day's side is none", () => {
+    const today = session("2026-12-02", 25, { 0: [1060, 1062, 1052, 1055], 1: [1055, 1056, 1035, 1040], 2: [1040, 1062, 1038, 1060] }, 1062);
+    const bars = [...yday, ...today];
+    const d = playDay(bars, "2026-12-02", bars.length - 1, [], { ...DEFAULT_SETTINGS, premiumOverride: 50 }, null, undefined, undefined, "none");
+    expect(d.trades).toEqual([]);
+  });
+});

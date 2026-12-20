@@ -453,9 +453,9 @@ export default function NiftyChannels() {
     : null;
   // Live, while waiting: the next CE and PE that could trigger from the current price, drawn as "if triggered".
   const nextCalls =
-    !sessionDone && !open && !today?.blocked
+    // A positive day takes only CEs, a negative one only PEs; a flat day none.
+    !sessionDone && !open && !today?.blocked && side !== "none"
       ? bothCalls(items.map(({ key, label, ch }) => ({ key, label, ch })), ltp, n, last.day, last.time, sized, vol, records, frame, opt, side, todayRange).filter(
-          // A positive day takes only CEs, a negative one only PEs; a flat day either.
           (t) => !leanOf || !side || t.side === side,
         )
       : [];
@@ -510,7 +510,7 @@ export default function NiftyChannels() {
                 trend, side of the day&apos;s average price, IV rank above 70, the setup&apos;s recent record), <strong>B</strong> with two,
                 <strong> C</strong> with more. Alerts go out for A and B. The day&apos;s side comes from the <strong>1-hour, daily and weekly channels</strong> (broad and inner): each
                 votes +1, −1 or 0 from its direction and where price sits in it; a total of +2 or more is a positive day (CE calls
-                only), −2 or less a negative day (PE only), anything else flat (either side).
+                only), −2 or less a negative day (PE only), anything else flat (no call).
                 {frame.scale !== 1 && (
                   <>
                     {" "}

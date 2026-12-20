@@ -22,6 +22,8 @@ export const RANGE_DAYS = 10;
 export const MIN_REWARD_RISK = 1;
 
 export type Side = "up" | "down";
+/** The side a session takes: CE ("up"), PE ("down"), either (null), or no trades on a flat day ("none"). */
+export type DaySide = Side | null | "none";
 
 /** Average high–low range of the `n` sessions before `day`, in points; null with fewer than 3 sessions. */
 export function avgDailyRange(bars: Bar15[], day: string, n = RANGE_DAYS): number | null {
@@ -145,7 +147,7 @@ export function playDay(
   f: Frame = NIFTY_15M,
   opt: OptionSpec = NIFTY_OPTIONS,
   /** The side price action favours today; null takes either. */
-  side: Side | null = null,
+  side: DaySide = null,
 ): DayPlan {
   const trades: PlannedTrade[] = [];
   let open: PlannedTrade | null = null;
@@ -214,7 +216,7 @@ export function playDay(
     }
     low = Math.min(low, b.low);
     high = Math.max(high, b.high);
-    if (open || trades.length >= MAX_TRADES || lossSoFar() >= s.dailyLoss || i < 1) continue;
+    if (open || side === "none" || trades.length >= MAX_TRADES || lossSoFar() >= s.dailyLoss || i < 1) continue;
     const chs = sources.map((src) => ({ src, ch: src.find(bars, i + 1) }));
     const L = f.intraday ? dayLevels(bars, i) : null;
     const lines = [...chs.flatMap(({ ch }) => (ch ? Object.values(lineAt(ch, i)) : [])), ...(L ? levelLines(L) : [])];
@@ -254,7 +256,7 @@ export function playSessions(
   vix: number | null,
   f: Frame = NIFTY_15M,
   opt: OptionSpec = NIFTY_OPTIONS,
-  trend: ((day: string) => Side | null) | null = null,
+  trend: ((day: string) => DaySide) | null = null,
 ): DayPlan[] {
   const out: DayPlan[] = [];
   for (let i = from; i <= last; i++) {
