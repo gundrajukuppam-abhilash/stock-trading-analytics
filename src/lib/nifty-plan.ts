@@ -3,8 +3,8 @@
  * a time, taken at the close of a candle that completes a long setup on any channel, held to its stop,
  * target or the 15:15 candle, with at most 2 trades and a daily loss limit.
  */
-import { type Bar15, type ChannelFinder, readSignals, type SetupName } from "./nifty-channels";
-import { type CallPlan, planCall, type TraderSettings } from "./nifty-options";
+import { type Bar15, type ChannelFinder, type Frame, NIFTY_15M, readSignals, type SetupName } from "./nifty-channels";
+import { type CallPlan, NIFTY_OPTIONS, type OptionSpec, planCall, type TraderSettings } from "./nifty-options";
 
 export const LONG_SETUPS: SetupName[] = ["MIDDLE BREAK UP", "BOTTOM REJECTION"];
 export const MAX_TRADES = 2;
@@ -47,7 +47,16 @@ const rupeesFor = (t: PlannedTrade, points: number, lotSize: number) => (t.plan 
  * Plays session `day` from its first candle to `last` (inclusive). Channels are redrawn at every candle
  * from earlier candles only, so this is what the live card would have said at each close.
  */
-export function playDay(bars: Bar15[], day: string, last: number, sources: ChannelSource[], s: TraderSettings, vix: number | null): DayPlan {
+export function playDay(
+  bars: Bar15[],
+  day: string,
+  last: number,
+  sources: ChannelSource[],
+  s: TraderSettings,
+  vix: number | null,
+  f: Frame = NIFTY_15M,
+  opt: OptionSpec = NIFTY_OPTIONS,
+): DayPlan {
   const trades: PlannedTrade[] = [];
   let open: PlannedTrade | null = null;
   let start = last;
@@ -68,16 +77,16 @@ export function playDay(bars: Bar15[], day: string, last: number, sources: Chann
       // A gap through a level fills at the open, not at the level.
       if (b.low <= open.stop) settle(open, i, Math.min(open.stop, b.open), "stop");
       else if (b.high >= open.target) settle(open, i, Math.max(open.target, b.open), "target");
-      else if (b.time === "15:15") settle(open, i, b.close, "day end");
+      else if (b.time === f.last) settle(open, i, b.close, "day end");
       if (open.result) open = null;
     }
     if (open || trades.length >= MAX_TRADES || lossSoFar() >= s.dailyLoss || i < 1) continue;
     for (const src of sources) {
       const ch = src.find(bars, i + 1);
       if (!ch) continue;
-      const sig = readSignals(bars, i, ch).find((x) => x.tradable && LONG_SETUPS.includes(x.name));
+      const sig = readSignals(bars, i, ch, f).find((x) => x.tradable && LONG_SETUPS.includes(x.name));
       if (!sig) continue;
-      const plan = planCall(s, sig.entry, b.day, b.time, vix, sig.risk, sig.reward);
+      const plan = planCall(s, sig.entry, b.day, b.time, vix, sig.risk, sig.reward, opt);
       if (!plan || plan.lots === 0) continue;
       open = { channel: src.key, name: sig.name, entryIndex: i, entry: sig.entry, stop: sig.stop, target: sig.target, plan };
       trades.push(open);
@@ -90,11 +99,20 @@ export function playDay(bars: Bar15[], day: string, last: number, sources: Chann
 }
 
 /** Plays every session that ends within bars[from..last]. */
-export function playSessions(bars: Bar15[], from: number, last: number, sources: ChannelSource[], s: TraderSettings, vix: number | null): DayPlan[] {
+export function playSessions(
+  bars: Bar15[],
+  from: number,
+  last: number,
+  sources: ChannelSource[],
+  s: TraderSettings,
+  vix: number | null,
+  f: Frame = NIFTY_15M,
+  opt: OptionSpec = NIFTY_OPTIONS,
+): DayPlan[] {
   const out: DayPlan[] = [];
   for (let i = from; i <= last; i++) {
     const endOfDay = i === last || bars[i + 1].day !== bars[i].day;
-    if (endOfDay) out.push(playDay(bars, bars[i].day, i, sources, s, vix));
+    if (endOfDay) out.push(playDay(bars, bars[i].day, i, sources, s, vix, f, opt));
   }
   return out;
 }

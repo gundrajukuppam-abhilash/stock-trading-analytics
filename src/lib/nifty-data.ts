@@ -1,5 +1,7 @@
 import "server-only";
-import { type Bar15, parseYahoo15m } from "./nifty-channels";
+import { type Bar15, frameOf, type FrameId, parseYahoo15m, parseYahooBars } from "./nifty-channels";
+import type { Ticker } from "./symbols";
+import { realisedVol } from "./nifty-data-math";
 import { istDate } from "./instruments";
 import type { DailyBar } from "./nifty-stats";
 
@@ -72,6 +74,46 @@ export async function fetchIndiaVix(): Promise<number | null> {
     const json = (await res.json()) as { chart?: { result?: { meta?: { regularMarketPrice?: number } }[] } };
     const v = json.chart?.result?.[0]?.meta?.regularMarketPrice;
     return typeof v === "number" && v > 0 ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+/** How much history Yahoo keeps per timeframe, and how often to refresh it. */
+const FRAME_QUERY: Record<FrameId, { interval: string; range?: string; refresh: number }> = {
+  "5m": { interval: "5m", range: "60d", refresh: 60 },
+  "15m": { interval: "15m", range: "60d", refresh: INTRADAY_REFRESH_SECONDS },
+  "1h": { interval: "60m", range: "730d", refresh: INTRADAY_REFRESH_SECONDS },
+  "1d": { interval: "1d", refresh: 600 },
+  "1wk": { interval: "1wk", refresh: 1800 },
+};
+export const refreshFor = (tf: FrameId) => FRAME_QUERY[tf].refresh;
+
+/** Candles for any symbol and timeframe (daily and weekly: the full history). */
+export async function fetchCandles(sym: Ticker, tf: FrameId): Promise<Bar15[]> {
+  const q = FRAME_QUERY[tf];
+  const qs = new URLSearchParams(q.range ? { interval: q.interval, range: q.range } : { interval: q.interval, period1: "0", period2: String(Math.floor(Date.now() / 1000)) });
+  const res = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym.yahoo)}?${qs}`, {
+    headers: { "User-Agent": "Mozilla/5.0 (compatible; TradeLens/1.0)", Accept: "application/json" },
+    next: { revalidate: q.refresh },
+  });
+  if (!res.ok) throw new Error(`Market data provider returned ${res.status}`);
+  return parseYahooBars(await res.json(), frameOf(tf)).map((b) => ({ ...b, open: r2(b.open), high: r2(b.high), low: r2(b.low), close: r2(b.close) }));
+}
+
+/**
+ * A stock's volatility for option estimates: the annualised standard deviation of its last 20 daily returns,
+ * in percent (the stock's own "VIX"). Implied volatility is usually somewhat higher, so premiums read low.
+ */
+export async function fetchRealisedVol(sym: Ticker): Promise<number | null> {
+  try {
+    const res = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym.yahoo)}?interval=1d&range=3mo`, {
+      headers: { "User-Agent": "Mozilla/5.0 (compatible; TradeLens/1.0)", Accept: "application/json" },
+      next: { revalidate: 3600 },
+    });
+    if (!res.ok) return null;
+    const closes = parseYahooBars(await res.json(), frameOf("1d")).map((b) => b.close);
+    return realisedVol(closes);
   } catch {
     return null;
   }

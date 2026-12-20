@@ -22,6 +22,68 @@ export const CANDLE_SECONDS = 900;
 /** Candles in a full session, 09:15 to 15:15 starts. */
 export const PER_DAY = 25;
 
+export type FrameId = "5m" | "15m" | "1h" | "1d" | "1wk";
+
+/**
+ * A timeframe and the size of a "point" in it. The rules were written for Nifty on 15-minute candles, in
+ * index points; for another stock or timeframe every point distance is multiplied by `scale` (that chart's
+ * typical candle size against Nifty's 15-minute one), so the rules keep the same shape. Nifty 15m is scale 1.
+ */
+export interface Frame {
+  id: FrameId;
+  /** "15-min", "daily", ... */
+  label: string;
+  /** Candle length in seconds; a daily candle is the 6¼-hour session, a weekly one Monday 09:15 to Friday's close. */
+  seconds: number;
+  /** Intraday frames are traded inside one session; daily and weekly ones are held for up to `maxHold` candles. */
+  intraday: boolean;
+  /** Candles in a full session (intraday). */
+  perDay: number;
+  /** First and last candle start times of a session (intraday). */
+  first: string;
+  last: string;
+  /** Setups are taken only on candles that close in this window (intraday). */
+  tradeFrom: string;
+  tradeTo: string;
+  /** Daily / weekly: the most candles a trade is held. */
+  maxHold: number;
+  /** Multiplier for every point distance in the rules. */
+  scale: number;
+}
+
+const BASE_FRAMES: Record<FrameId, Omit<Frame, "scale">> = {
+  "5m": { id: "5m", label: "5-min", seconds: 300, intraday: true, perDay: 75, first: "09:15", last: "15:25", tradeFrom: "09:30", tradeTo: "14:30", maxHold: 0 },
+  "15m": { id: "15m", label: "15-min", seconds: 900, intraday: true, perDay: 25, first: "09:15", last: "15:15", tradeFrom: "09:30", tradeTo: "14:30", maxHold: 0 },
+  "1h": { id: "1h", label: "1-hour", seconds: 3600, intraday: true, perDay: 7, first: "09:15", last: "15:15", tradeFrom: "10:15", tradeTo: "14:15", maxHold: 0 },
+  "1d": { id: "1d", label: "daily", seconds: 22500, intraday: false, perDay: 1, first: "09:15", last: "09:15", tradeFrom: "", tradeTo: "", maxHold: 5 },
+  "1wk": { id: "1wk", label: "weekly", seconds: 4 * 86400 + 22500, intraday: false, perDay: 1, first: "09:15", last: "09:15", tradeFrom: "", tradeTo: "", maxHold: 4 },
+};
+export const FRAME_IDS = Object.keys(BASE_FRAMES) as FrameId[];
+
+export const frameOf = (id: FrameId, scale = 1): Frame => ({ ...BASE_FRAMES[id], scale });
+/** The rules exactly as written: Nifty, 15-minute candles. */
+export const NIFTY_15M: Frame = frameOf("15m", 1);
+
+/** Nifty's median 15-minute candle (high − low), in points, that the rules' point values were sized for. */
+export const REFERENCE_RANGE = 40;
+
+/** The scale for a chart: its median candle range over the last 300 candles against Nifty's 15-minute one. */
+export function scaleFor(bars: Bar15[]): number {
+  const r = bars
+    .slice(-300)
+    .map((b) => b.high - b.low)
+    .filter((x) => x > 0)
+    .sort((a, b) => a - b);
+  if (!r.length) return 1;
+  return r[r.length >> 1] / REFERENCE_RANGE;
+}
+
+const minutes = (hm: string) => Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3, 5));
+/** Candles from the session's first candle to `hm` (0 for the first). */
+export const candleOf = (f: Frame, hm: string) => Math.round(((minutes(hm) - minutes(f.first)) * 60) / f.seconds);
+/** Candles still to come in the session after the one starting at `hm`. */
+export const candlesLeft = (f: Frame, hm: string) => Math.max(0, Math.round(((minutes(f.last) - minutes(hm)) * 60) / f.seconds));
+
 export function istParts(t: number): { day: string; time: string } {
   const s = new Date((t + IST) * 1000).toISOString();
   return { day: s.slice(0, 10), time: s.slice(11, 16) };
@@ -33,6 +95,22 @@ interface YahooIntraday {
 
 /** Yahoo's 15-minute chart JSON → candles. Drops the 15:30 closing tick and any gaps. */
 export function parseYahoo15m(json: YahooIntraday): Bar15[] {
+  return parseYahooBars(json, NIFTY_15M);
+}
+
+/** Monday of the week `day` falls in. */
+function mondayOf(day: string): string {
+  const d = new Date(`${day}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * Yahoo chart JSON → candles for any frame. Intraday candles outside the session (the closing tick) are
+ * dropped; daily candles are keyed by date and weekly ones by their Monday, each starting 09:15 IST.
+ */
+export function parseYahooBars(json: YahooIntraday, f: Frame): Bar15[] {
+  if (!f.intraday) return parseYahooDaily(json, f);
   const r = json.chart?.result?.[0];
   const q = r?.indicators?.quote?.[0];
   if (!r?.timestamp || !q) throw new Error("Unexpected intraday response");
@@ -44,7 +122,7 @@ export function parseYahoo15m(json: YahooIntraday): Bar15[] {
     const c = q.close?.[i];
     if (o == null || h == null || l == null || c == null) return;
     const { day, time } = istParts(t);
-    if (time < "09:15" || time > "15:15") return;
+    if (time < f.first || time > f.last) return;
     const prev = out[out.length - 1];
     if (prev && prev.t === t) out.pop();
     out.push({ t, day, time, open: o, high: h, low: l, close: c });
@@ -52,10 +130,35 @@ export function parseYahoo15m(json: YahooIntraday): Bar15[] {
   return out;
 }
 
-/** Candles whose 15 minutes are over at `nowSeconds`. */
-export function completed(bars: Bar15[], nowSeconds: number): Bar15[] {
+function parseYahooDaily(json: YahooIntraday, f: Frame): Bar15[] {
+  const r = json.chart?.result?.[0];
+  const q = r?.indicators?.quote?.[0];
+  if (!r?.timestamp || !q) throw new Error("Unexpected chart response");
+  const byKey = new Map<string, Bar15>();
+  r.timestamp.forEach((t, i) => {
+    const o = q.open?.[i];
+    const h = q.high?.[i];
+    const l = q.low?.[i];
+    const c = q.close?.[i];
+    if (o == null || h == null || l == null || c == null || !(c > 0)) return;
+    const date = istParts(t).day;
+    const day = f.id === "1wk" ? mondayOf(date) : date;
+    const start = Date.parse(`${day}T09:15:00+05:30`) / 1000;
+    byKey.set(day, { t: start, day, time: "09:15", open: o, high: Math.max(h, o, c), low: Math.min(l, o, c), close: c });
+  });
+  return [...byKey.values()].sort((a, b) => a.t - b.t);
+}
+
+/** When a candle is over: its length, but an intraday candle never runs past the 15:30 close. */
+export function candleEnd(b: Bar15, f: Frame = NIFTY_15M): number {
+  const end = b.t + f.seconds;
+  return f.intraday ? Math.min(end, Date.parse(`${b.day}T15:30:00+05:30`) / 1000) : end;
+}
+
+/** Candles that are over at `nowSeconds`. */
+export function completed(bars: Bar15[], nowSeconds: number, f: Frame = NIFTY_15M): Bar15[] {
   let n = bars.length;
-  while (n > 0 && bars[n - 1].t + CANDLE_SECONDS > nowSeconds) n--;
+  while (n > 0 && candleEnd(bars[n - 1], f) > nowSeconds) n--;
   return n === bars.length ? bars : bars.slice(0, n);
 }
 
@@ -180,11 +283,18 @@ function dayStarts(bars: Bar15[], n: number): { dayStart: number; prevStart: num
   return { dayStart, prevStart };
 }
 
-/** Intraday channel: swings of 2 candles each side from yesterday's open, anchored today; else a best-fit line. */
-export function intradayChannel(bars: Bar15[], n = bars.length): Channel | null {
+/** Daily / weekly frames: the short channel looks back this many candles and anchors in the latest half. */
+export const SHORT_LOOKBACK = 50;
+
+/**
+ * Intraday channel: swings of 2 candles each side from yesterday's open, anchored today; else a best-fit
+ * line. On daily and weekly candles (the "short channel"): the last 50 candles, anchored in the last 25.
+ */
+export function intradayChannel(bars: Bar15[], n = bars.length, f: Frame = NIFTY_15M): Channel | null {
   if (n < 10) return null;
-  const { dayStart, prevStart } = dayStarts(bars, n);
-  const ch = swingChannel(bars, n, { k: 2, from: prevStart, anchorFrom: dayStart, minGap: 3, minWidth: 40, maxWidth: 350, brokenBy: 10 });
+  const { dayStart, prevStart } = f.intraday ? dayStarts(bars, n) : { dayStart: Math.max(0, n - SHORT_LOOKBACK / 2), prevStart: Math.max(0, n - SHORT_LOOKBACK) };
+  const p = (v: number) => v * f.scale;
+  const ch = swingChannel(bars, n, { k: 2, from: prevStart, anchorFrom: dayStart, minGap: 3, minWidth: p(40), maxWidth: p(350), brokenBy: p(10) });
   if (ch) return ch;
   const s = Math.max(dayStart, n - 12);
   if (n - s < 6) return null;
@@ -206,28 +316,32 @@ export function intradayChannel(bars: Bar15[], n = bars.length): Channel | null 
     hi = Math.max(hi, bars[x].high - fit(x));
     lo = Math.min(lo, bars[x].low - fit(x));
   }
-  if (hi - lo < 40 || hi - lo > 350) return null;
+  if (hi - lo < p(40) || hi - lo > p(350)) return null;
   return { kind: "best fit", i0: s, m, at: n - 1, low: fit(n - 1) + lo, up: fit(n - 1) + hi };
 }
 
 export const BROAD_DAYS = 20;
 
-const broadRule = (n: number, dir: "rising" | "falling"): SwingRule => {
-  const from = Math.max(0, n - BROAD_DAYS * PER_DAY);
-  return { k: 10, from, anchorFrom: from, minGap: 50, minWidth: 100, maxWidth: 1500, brokenBy: 30, dirs: [dir], touchTol: 25 };
+/** The broad channels look back this many candles (20 sessions of 15-minute candles), on every frame. */
+export const BROAD_CANDLES = BROAD_DAYS * PER_DAY;
+
+const broadRule = (n: number, dir: "rising" | "falling", f: Frame): SwingRule => {
+  const from = Math.max(0, n - BROAD_CANDLES);
+  const p = (v: number) => v * f.scale;
+  return { k: 10, from, anchorFrom: from, minGap: 50, minWidth: p(100), maxWidth: p(1500), brokenBy: p(30), dirs: [dir], touchTol: p(25) };
 };
 
 /**
  * Rising channel over the last 20 sessions: the unbroken line through two swing lows (10 candles each
  * side, at least 2 sessions apart) that the most swing lows touch.
  */
-export function risingChannel(bars: Bar15[], n = bars.length): Channel | null {
-  return swingChannel(bars, n, broadRule(n, "rising"));
+export function risingChannel(bars: Bar15[], n = bars.length, f: Frame = NIFTY_15M): Channel | null {
+  return swingChannel(bars, n, broadRule(n, "rising", f));
 }
 
 /** Falling channel over the last 20 sessions: the unbroken line through two swing highs that the most swing highs touch. */
-export function fallingChannel(bars: Bar15[], n = bars.length): Channel | null {
-  return swingChannel(bars, n, broadRule(n, "falling"));
+export function fallingChannel(bars: Bar15[], n = bars.length, f: Frame = NIFTY_15M): Channel | null {
+  return swingChannel(bars, n, broadRule(n, "falling", f));
 }
 
 export interface ManualChannel {
@@ -254,14 +368,14 @@ export function manualChannel(bars: Bar15[], d: ManualChannel, n = bars.length):
  * A channel from three taps on the chart, the way charting tools draw a parallel channel: the first two
  * taps set one line, the third sets the width. Returns null if the taps don't make a channel.
  */
-export function channelFromTaps(bars: Bar15[], taps: { i: number; price: number }[]): ManualChannel | null {
+export function channelFromTaps(bars: Bar15[], taps: { i: number; price: number }[], f: Frame = NIFTY_15M): ManualChannel | null {
   if (taps.length < 3) return null;
   const [a, b, c] = taps;
   if (a.i === b.i || !bars[a.i] || !bars[b.i] || !bars[c.i]) return null;
   const [p, q] = a.i < b.i ? [a, b] : [b, a];
   const lineAtC = p.price + ((q.price - p.price) / (q.i - p.i)) * (c.i - p.i);
   const width = c.price - lineAtC;
-  if (Math.abs(width) < 5) return null;
+  if (Math.abs(width) < 5 * f.scale) return null;
   const r = (v: number) => Math.round(v * 100) / 100;
   return { line: width > 0 ? "bottom" : "top", t1: bars[p.i].t, p1: r(p.price), t2: bars[q.i].t, p2: r(q.price), width: r(Math.abs(width)) };
 }
@@ -276,6 +390,10 @@ export const SETUP_LABEL: Record<SetupName, string> = {
 };
 /** How close counts as touching a line, in points. */
 export const TOUCH = 15;
+/** Stops are at least this far and at most this far from the entry, in points (Nifty 15m). */
+export const MIN_RISK = 20;
+export const MAX_RISK = 100;
+export const touchFor = (f: Frame) => TOUCH * f.scale;
 
 export interface Signal {
   name: SetupName;
@@ -285,27 +403,30 @@ export interface Signal {
   target: number;
   risk: number;
   reward: number;
-  /** Inside 09:30–14:30, stop within 100 points and room to the target. */
+  /** Inside the trading window (09:30–14:30 on 15-min), stop within 100 points (scaled) and room to the target. */
   tradable: boolean;
 }
 
 /** Setups completed by candle `i` against channel `ch` (whose values are measured at `i`). */
-export function readSignals(bars: Bar15[], i: number, ch: Channel): Signal[] {
+export function readSignals(bars: Bar15[], i: number, ch: Channel, f: Frame = NIFTY_15M): Signal[] {
   if (i < 1) return [];
+  const p = (v: number) => v * f.scale;
+  const TOUCH = touchFor(f);
   const { low: l, up: u, mid } = lineAt(ch, i);
   const m = ch.m;
   const b = bars[i];
   const prev = bars[i - 1].close;
   const raw: [SetupName, "up" | "down", number, number][] = [];
-  if (prev < u - m && b.high >= u - TOUCH && b.close < u && b.close < b.open) raw.push(["TOP REJECTION", "down", Math.max(b.high, u) + 5, mid]);
-  if (prev > l - m && b.low <= l + TOUCH && b.close > l && b.close > b.open) raw.push(["BOTTOM REJECTION", "up", Math.min(b.low, l) - 5, mid]);
-  if (prev <= mid - m && b.close > mid + TOUCH / 2 && b.close > b.open) raw.push(["MIDDLE BREAK UP", "up", Math.min(b.low, mid) - 5, u]);
-  if (prev >= mid - m && b.close < mid - TOUCH / 2 && b.close < b.open) raw.push(["MIDDLE BREAK DOWN", "down", Math.max(b.high, mid) + 5, l]);
+  if (prev < u - m && b.high >= u - TOUCH && b.close < u && b.close < b.open) raw.push(["TOP REJECTION", "down", Math.max(b.high, u) + p(5), mid]);
+  if (prev > l - m && b.low <= l + TOUCH && b.close > l && b.close > b.open) raw.push(["BOTTOM REJECTION", "up", Math.min(b.low, l) - p(5), mid]);
+  if (prev <= mid - m && b.close > mid + TOUCH / 2 && b.close > b.open) raw.push(["MIDDLE BREAK UP", "up", Math.min(b.low, mid) - p(5), u]);
+  if (prev >= mid - m && b.close < mid - TOUCH / 2 && b.close < b.open) raw.push(["MIDDLE BREAK DOWN", "down", Math.max(b.high, mid) + p(5), l]);
   return raw.map(([name, side, stop0, target]) => {
-    const risk = Math.max(Math.abs(b.close - stop0), 20);
+    const risk = Math.max(Math.abs(b.close - stop0), p(MIN_RISK));
     const stop = side === "up" ? b.close - risk : b.close + risk;
     const reward = (target - b.close) * (side === "up" ? 1 : -1);
-    const tradable = b.time >= "09:30" && b.time <= "14:30" && risk <= 100 && reward > 0;
+    const inWindow = !f.intraday || (b.time >= f.tradeFrom && b.time <= f.tradeTo);
+    const tradable = inWindow && risk <= p(MAX_RISK) && reward > 0;
     return { name, side, entry: b.close, stop, target, risk, reward, tradable };
   });
 }
@@ -318,10 +439,11 @@ export interface Trade {
 }
 
 /** Follows a signal from the next candle to the session's last candle. A candle touching both counts as the stop. */
-function playOut(bars: Bar15[], i: number, s: Signal): Trade | null {
+function playOut(bars: Bar15[], i: number, s: Signal, f: Frame): Trade | null {
   const day = bars[i].day;
+  const inHold = (j: number) => (f.intraday ? bars[j].day === day : j <= i + f.maxHold);
   let j = i + 1;
-  for (; j < bars.length && bars[j].day === day; j++) {
+  for (; j < bars.length && inHold(j); j++) {
     const b = bars[j];
     const stopHit = s.side === "up" ? b.low <= s.stop : b.high >= s.stop;
     const targetHit = s.side === "up" ? b.high >= s.target : b.low <= s.target;
@@ -337,8 +459,8 @@ function playOut(bars: Bar15[], i: number, s: Signal): Trade | null {
     }
   }
   const lastOfDay = bars[j - 1];
-  // Unfinished session: the outcome isn't known yet.
-  if (j === bars.length && lastOfDay.time < "15:15") return null;
+  // Unfinished session (or hold): the outcome isn't known yet.
+  if (j === bars.length && (f.intraday ? lastOfDay.time < f.last : j <= i + f.maxHold)) return null;
   if (j === i + 1) return null;
   return { name: s.name, index: i, points: (lastOfDay.close - s.entry) * (s.side === "up" ? 1 : -1), result: "day end" };
 }
@@ -355,18 +477,26 @@ export interface SetupRecord {
 
 export type ChannelFinder = (bars: Bar15[], n: number) => Channel | null;
 
+/** The walk-forward test covers at most this many of the latest candles. */
+export const BACKTEST_CANDLES = 1500;
+
 /**
  * Walk-forward test: at every completed candle the channel is redrawn from earlier candles only, the
  * tradable setups are taken, and each is followed to target, stop or the session's close.
  */
-export function backtest(bars: Bar15[], find: ChannelFinder, startAt = 2 * PER_DAY): { records: SetupRecord[]; trades: Trade[] } {
+export function backtest(
+  bars: Bar15[],
+  find: ChannelFinder,
+  startAt = Math.max(2 * PER_DAY, bars.length - BACKTEST_CANDLES),
+  f: Frame = NIFTY_15M,
+): { records: SetupRecord[]; trades: Trade[] } {
   const trades: Trade[] = [];
   for (let i = startAt; i < bars.length - 1; i++) {
     const ch = find(bars, i + 1);
     if (!ch) continue;
-    for (const s of readSignals(bars, i, ch)) {
+    for (const s of readSignals(bars, i, ch, f)) {
       if (!s.tradable) continue;
-      const t = playOut(bars, i, s);
+      const t = playOut(bars, i, s, f);
       if (t) trades.push(t);
     }
   }
@@ -387,9 +517,10 @@ export function backtest(bars: Bar15[], find: ChannelFinder, startAt = 2 * PER_D
 }
 
 /** What the next close has to do to trigger each setup, given the channel values for the next candle. */
-export function triggers(ch: Channel, last: Bar15, nextIndex: number): { name: SetupName; text: string }[] {
+export function triggers(ch: Channel, last: Bar15, nextIndex: number, f: Frame = NIFTY_15M): { name: SetupName; text: string }[] {
   const { low, up, mid } = lineAt(ch, nextIndex);
-  const r = (v: number) => Math.round(v).toLocaleString("en-IN");
+  const r = px;
+  const TOUCH = touchFor(f);
   const out: { name: SetupName; text: string }[] = [];
   if (last.close <= mid) out.push({ name: "MIDDLE BREAK UP", text: `A green candle closing above ${r(mid + TOUCH / 2)} (middle ${r(mid)}). Target the top, ${r(up)}.` });
   if (last.close >= mid) out.push({ name: "MIDDLE BREAK DOWN", text: `A red candle closing below ${r(mid - TOUCH / 2)} (middle ${r(mid)}). Target the bottom, ${r(low)}.` });
@@ -404,4 +535,14 @@ export function position(ch: Channel, price: number, at: number): string {
   if (price < low) return "below the channel";
   const f = (price - low) / (up - low);
   return `${price > mid ? "upper" : "lower"} half (${Math.round(f * 100)}% of the way from bottom to top)`;
+}
+
+/**
+ * A price with as many decimals as it needs: none for Nifty, two for a ₹200 stock. For a distance, pass the
+ * price it is measured on as `ref`, so a 15-point Nifty move reads "15", not "15.00".
+ */
+export function px(v: number, ref = v): string {
+  const a = Math.abs(ref);
+  const d = a >= 5000 ? 0 : a >= 500 ? 1 : 2;
+  return v.toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d });
 }
