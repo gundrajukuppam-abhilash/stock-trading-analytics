@@ -325,8 +325,16 @@ function playOut(bars: Bar15[], i: number, s: Signal): Trade | null {
     const b = bars[j];
     const stopHit = s.side === "up" ? b.low <= s.stop : b.high >= s.stop;
     const targetHit = s.side === "up" ? b.high >= s.target : b.low <= s.target;
-    if (stopHit) return { name: s.name, index: i, points: -s.risk, result: "stop" };
-    if (targetHit) return { name: s.name, index: i, points: s.reward, result: "target" };
+    // A gap through a level fills at the open, not at the level.
+    const dir = s.side === "up" ? 1 : -1;
+    if (stopHit) {
+      const fill = s.side === "up" ? Math.min(s.stop, b.open) : Math.max(s.stop, b.open);
+      return { name: s.name, index: i, points: (fill - s.entry) * dir, result: "stop" };
+    }
+    if (targetHit) {
+      const fill = s.side === "up" ? Math.max(s.target, b.open) : Math.min(s.target, b.open);
+      return { name: s.name, index: i, points: (fill - s.entry) * dir, result: "target" };
+    }
   }
   const lastOfDay = bars[j - 1];
   // Unfinished session: the outcome isn't known yet.

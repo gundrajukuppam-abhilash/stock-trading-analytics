@@ -27,6 +27,27 @@ export interface ChannelDraw {
   up: number;
 }
 
+/** A trade drawn on the candles: ▲ at entry, a line to the exit, and ✓ / ✗ there. */
+export interface TradeMark {
+  key: string;
+  i: number;
+  entry: number;
+  exitI?: number;
+  exit?: number;
+  tone: "good" | "bad" | "flat" | "open";
+  label: string;
+}
+
+/** A horizontal price line from candle `from` to the right edge, labelled at the edge. */
+export interface PriceLine {
+  key: string;
+  from: number;
+  price: number;
+  label: string;
+  color: string;
+  dash?: boolean;
+}
+
 export interface Marker {
   index: number;
   price: number;
@@ -58,6 +79,10 @@ export default function CandleChart({
   tipLabel,
   onPick,
   draft = [],
+  trades = [],
+  lines = [],
+  forming = false,
+  overlay,
   height = 380,
   ariaLabel,
 }: {
@@ -77,6 +102,12 @@ export default function CandleChart({
   onPick?: (i: number, price: number) => void;
   /** Points already tapped while drawing (visible candle index and price). */
   draft?: { i: number; price: number }[];
+  trades?: TradeMark[];
+  lines?: PriceLine[];
+  /** The last bar is still forming: draw it faded. */
+  forming?: boolean;
+  /** Drawn over the top-left of the plot. */
+  overlay?: React.ReactNode;
   height?: number;
   ariaLabel: string;
 }) {
@@ -105,6 +136,7 @@ export default function CandleChart({
       hi = Math.max(hi, b.high);
     }
     for (const o of overlays) for (const v of o.values) if (v !== null) (lo = Math.min(lo, v)), (hi = Math.max(hi, v));
+    for (const l of lines) (lo = Math.min(lo, l.price)), (hi = Math.max(hi, l.price));
     // Show channels, but never let a far-away (broken) one squash the candles.
     const span = hi - lo;
     const end = bars.length - 1 + future;
@@ -119,7 +151,7 @@ export default function CandleChart({
     lo -= pad;
     hi += pad;
     return { lo, hi, y: (v: number) => M.top + ((hi - v) / (hi - lo)) * plotH };
-  }, [bars, overlays, channels, future, plotH]);
+  }, [bars, overlays, channels, lines, future, plotH]);
 
   const n = bars.length;
   const band = plotW / Math.max(1, n + future);
@@ -151,6 +183,7 @@ export default function CandleChart({
   // Right-edge labels (moving-average ends and levels) are laid out together so they never overlap.
   const lastX = n - 1 + future;
   const sideLabels = [
+    ...lines.map((l) => ({ key: `p${l.key}`, text: l.label, color: l.color, y: y(l.price), strong: true })),
     // Channel lines are labelled with their value at the next candle.
     ...channels.flatMap((c) => {
       const d = c.m * (n - c.at);
@@ -174,7 +207,9 @@ export default function CandleChart({
   for (let i = sideLabels.length - 2; i >= 0; i--) sideLabels[i].y = Math.min(sideLabels[i].y, sideLabels[i + 1].y - 13);
 
   return (
-    <div ref={wrap} style={{ position: "relative", width: "100%" }}>
+    <div ref={wrap} style={{ width: "100%" }}>
+      {overlay && width < 560 && <div style={{ marginBottom: 6 }}>{overlay}</div>}
+      <div style={{ position: "relative" }}>
       <svg width={width} height={height} role="img" aria-label={ariaLabel} onMouseMove={onMove} onMouseLeave={() => setHover(null)} onClick={onClick} style={{ display: "block", cursor: onPick ? "crosshair" : undefined }}>
         {yTicks.map((t) => (
           <g key={t}>
@@ -228,13 +263,18 @@ export default function CandleChart({
           })}
         </g>
 
+        {lines.map((l) => (
+          <line key={l.key} x1={x(Math.max(0, l.from))} x2={x(lastX)} y1={y(l.price)} y2={y(l.price)} stroke={l.color} strokeWidth={1.5} strokeDasharray={l.dash ? "6 4" : undefined} />
+        ))}
+
         {bars.map((b, i) => {
           const up = b.close >= b.open;
           const color = up ? "var(--profit)" : "var(--loss)";
+          const faded = forming && i === n - 1;
           const top = y(Math.max(b.open, b.close));
           const bh = Math.max(1, y(Math.min(b.open, b.close)) - top);
           return (
-            <g key={b.key}>
+            <g key={b.key} opacity={faded ? 0.45 : 1}>
               <line x1={x(i)} x2={x(i)} y1={y(b.high)} y2={y(b.low)} stroke={color} strokeWidth={1} />
               <rect x={x(i) - bodyW / 2} y={top} width={bodyW} height={bh} fill={color} rx={bodyW > 6 ? 1.5 : 0} />
             </g>
@@ -266,6 +306,30 @@ export default function CandleChart({
           </g>
         ))}
 
+        {trades.map((t) => {
+          const tone = t.tone === "good" ? "var(--profit)" : t.tone === "bad" ? "var(--loss)" : t.tone === "open" ? "var(--accent)" : "var(--text-2)";
+          const lowAt = bars[t.i] ? y(bars[t.i].low) + 4 : y(t.entry) + 10;
+          return (
+            <g key={t.key}>
+              {t.exitI !== undefined && t.exit !== undefined && (
+                <line x1={x(t.i)} y1={y(t.entry)} x2={x(t.exitI)} y2={y(t.exit)} stroke={tone} strokeWidth={1.5} strokeDasharray="3 2" />
+              )}
+              <path d={`M${x(t.i)},${lowAt} l-6,10 h12 z`} fill={tone} stroke="var(--surface)" strokeWidth={1} />
+              <text x={x(t.i)} y={lowAt + 22} textAnchor="middle" fontSize={10} fontWeight={600} fill={tone}>
+                {t.label}
+              </text>
+              {t.exitI !== undefined && t.exit !== undefined && t.tone !== "open" && (
+                <g>
+                  <circle cx={x(t.exitI)} cy={y(t.exit)} r={7} fill={tone} stroke="var(--surface)" strokeWidth={1.5} />
+                  <text x={x(t.exitI)} y={y(t.exit)} dy="0.35em" textAnchor="middle" fontSize={9} fontWeight={700} fill="#fff">
+                    {t.tone === "good" ? "✓" : t.tone === "bad" ? "✗" : "–"}
+                  </text>
+                </g>
+              )}
+            </g>
+          );
+        })}
+
         {draft.length >= 2 && (
           <line x1={x(draft[0].i)} y1={y(draft[0].price)} x2={x(draft[1].i)} y2={y(draft[1].price)} stroke="var(--series-2)" strokeWidth={2} strokeDasharray="5 3" />
         )}
@@ -275,6 +339,10 @@ export default function CandleChart({
         {hover !== null && <line x1={x(hover)} x2={x(hover)} y1={M.top} y2={M.top + plotH} stroke="var(--text-2)" strokeDasharray="3 3" />}
         <rect x={M.left} y={M.top} width={plotW} height={plotH} fill="transparent" />
       </svg>
+
+      {overlay && width >= 560 && (
+        <div style={{ position: "absolute", top: M.top + 6, left: M.left + 6, maxWidth: Math.min(360, plotW - 12), pointerEvents: "auto" }}>{overlay}</div>
+      )}
 
       {h && (
         <div
@@ -308,6 +376,7 @@ export default function CandleChart({
             })}
         </div>
       )}
+      </div>
     </div>
   );
 }
