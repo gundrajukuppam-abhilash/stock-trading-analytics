@@ -23,6 +23,7 @@ import {
   type SetupRecord,
   triggers,
 } from "@/lib/nifty-channels";
+import CallPlanCard from "./CallPlanCard";
 import CandleChart, { type ChannelDraw } from "./CandleChart";
 
 type AutoKey = "rising" | "falling" | "intraday";
@@ -74,6 +75,7 @@ const TAP_HINT = ["Tap the first point of one line", "Tap a second point on the 
 export default function NiftyChannels() {
   const [raw, setRaw] = useState<Bar15[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [vix, setVix] = useState<number | null>(null);
   const [now, setNow] = useState(nowSec());
   const [sessions, setSessions] = useState(10);
   const [show, setShow] = useState<Record<string, boolean>>({ rising: true, falling: true, intraday: true, drawn: true });
@@ -101,6 +103,7 @@ export default function NiftyChannels() {
           if (!res.ok) throw new Error(json.error ?? "Could not load 15-minute prices");
           if (live) {
             setRaw(json.bars);
+            setVix(json.vix ?? null);
             setNow(nowSec());
             setError(null);
           }
@@ -282,6 +285,8 @@ export default function NiftyChannels() {
           {brokenDrawn > 0 && " A channel you drew starts before the last 60 sessions of data, so it can't be shown — draw it again."}
         </div>
       </div>
+
+      <CallPlanCard bars={bars} items={items} vix={vix} records={records} />
 
       <NextCandle bars={bars} items={items} />
 
