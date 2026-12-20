@@ -143,3 +143,18 @@ tbody tr:hover { background: var(--surface-2); }
 .check { display: inline-flex; align-items: center; gap: 6px; }
 fieldset:disabled { opacity: 0.6; }
 .btn:disabled { opacity: 0.6; cursor: default; }
+
+/* ---- chart zoom ---- */
+.zoom-frame { position: relative; }
+.zoom-controls { position: absolute; top: 0; right: 8px; z-index: 2; display: flex; gap: 4px; }
+.zoom-btn {
+  min-width: 30px; height: 30px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--text); font: inherit; font-size: 16px; line-height: 1; cursor: pointer;
+}
+.zoom-btn:hover:not(:disabled) { background: var(--surface-2); }
+.zoom-btn:disabled { opacity: 0.4; cursor: default; }
+.zoom-reset { font-size: 12px; }
+/* Let the browser scroll the page vertically; we handle pinch and horizontal pan. */
+.zoom-surface { touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.zoom-surface.is-zoomed { cursor: grab; }
+.zoom-surface.is-zoomed:active { cursor: grabbing; }
