@@ -4,7 +4,7 @@
  * rejection, PE on a middle-line break down or top rejection. Levels are where a trigger would happen, not a forecast of where Nifty goes.
  */
 import { type Bar15, type Channel, candleOf, type Frame, lineAt, MAX_RISK, MIN_RISK, NIFTY_15M, px, type SetupName, type SetupRecord, touchFor } from "./nifty-channels";
-import { capTarget, MIN_REWARD_RISK, type Side } from "./nifty-plan";
+import { avgDailyRange, type DayRange, MIN_REWARD_RISK, type Side, targets } from "./nifty-plan";
 import { type CallPlan, NIFTY_OPTIONS, type OptionRight, type OptionSpec, planCall, type TraderSettings } from "./nifty-options";
 
 export type GapKind = "up" | "flat" | "down";
@@ -66,6 +66,9 @@ export interface ScenarioTrade {
   distance: number;
   entry: number;
   stop: number;
+  /** First target: the nearest line at least 1R away, else halfway to T2. */
+  t1: number;
+  /** Final target (T2): the setup's channel line, within the average daily range. */
   target: number;
   risk: number;
   reward: number;
@@ -97,7 +100,7 @@ export const rightOf = (side: "up" | "down"): OptionRight => (side === "up" ? "C
  * Candidate setups (CE and PE) for an opening price against one channel, valued at the 09:30 candle of the next
  * session (index `x`). Stops and entries are typical values for the rules, so they're approximate.
  */
-function candidates(c: ChannelInput, open: number, x: number, f: Frame): { trades: Omit<ScenarioTrade, "plan" | "record">[]; note: string } {
+function candidates(c: ChannelInput, open: number, x: number, f: Frame): { trades: Omit<ScenarioTrade, "plan" | "record" | "t1">[]; note: string } {
   const { low, up, mid } = lineAt(c.ch, x);
   const p = (v: number) => v * f.scale;
   const TOUCH = touchFor(f);
@@ -111,7 +114,7 @@ function candidates(c: ChannelInput, open: number, x: number, f: Frame): { trade
         ? `opens below the ${c.label} channel (${r0(low)}) — it would be broken; wait for a new one`
         : `opens in the ${open > mid ? "upper" : "lower"} half of the ${c.label} channel (${r0(low)}–${r0(up)})`;
   if (open > up + far || open < low - far) return { trades: [], note: where };
-  const trades: Omit<ScenarioTrade, "plan" | "record">[] = [];
+  const trades: Omit<ScenarioTrade, "plan" | "record" | "t1">[] = [];
 
   // Middle-line break up: price has to be below the middle first, then close a green candle above it.
   {
@@ -214,18 +217,23 @@ export function bestTrade(
   opt: OptionSpec | null = NIFTY_OPTIONS,
   /** The side price action favours; null takes either. */
   side: Side | null = null,
+  /** The session's range so far and the average daily range, which bounds T2. */
+  range: DayRange | null = null,
 ): { best: ScenarioTrade | null; others: ScenarioTrade[]; notes: string[] } {
   const notes: string[] = [];
   const all: ScenarioTrade[] = [];
+  const lines = channels.flatMap((c) => Object.values(lineAt(c.ch, x)));
   for (const c of channels) {
     const { trades, note } = candidates(c, price, x, f);
     notes.push(note);
     for (const t0 of trades) {
       if (side && t0.side !== side) continue;
-      const t = { ...t0, ...capTarget(t0.side, t0.entry, t0.risk, t0.reward) };
+      const tg = targets(t0.side, t0.entry, t0.risk, t0.target, range, lines);
+      const t = { ...t0, t1: tg.t1, target: tg.t2, reward: tg.reward };
+      const dir = t.side === "up" ? 1 : -1;
       all.push({
         ...t,
-        plan: opt ? planCall(s, t.entry, day, time, vix, t.risk, t.reward, opt, rightOf(t.side)) : null,
+        plan: opt ? planCall(s, t.entry, day, time, vix, t.risk, t.reward, opt, rightOf(t.side), (t.t1 - t.entry) * dir) : null,
         record: records?.[t.channel]?.find((r) => r.name === t.setup),
       });
     }
@@ -257,14 +265,18 @@ export function bothCalls(
   f: Frame = NIFTY_15M,
   opt: OptionSpec | null = NIFTY_OPTIONS,
   favoured: Side | null = null,
+  range: DayRange | null = null,
 ): ScenarioTrade[] {
-  const pick = (side: Side) => bestTrade(channels, price, x, day, time, s, vix, records, f, opt, side).best;
+  const pick = (side: Side) => bestTrade(channels, price, x, day, time, s, vix, records, f, opt, side, range).best;
   const out = [pick("up"), pick("down")].filter((t): t is ScenarioTrade => t !== null);
   if (!favoured) return out.sort((a, b) => a.distance - b.distance);
   return favoured === "down" ? out.reverse() : out;
 }
 
-/** Tomorrow's three scenarios: the best CE and PE from a gap-up, flat and gap-down open. */
+/**
+ * Tomorrow's three scenarios: one call per opening (gap up, flat, gap down), on the side price action
+ * favours (CE or PE, not both); with no lean, the nearest trigger of either side.
+ */
 export function tomorrowPlan(
   bars: Bar15[],
   channels: ChannelInput[],
@@ -285,10 +297,11 @@ export function tomorrowPlan(
     ["flat", last.close, stats.flat.share],
     ["down", last.close * (1 + stats.down.typical), stats.down.share],
   ];
+  const adr = f.intraday ? avgDailyRange(bars, day) : null;
   const scenarios = opens.map(([kind, open, share]) => {
     const sz = { ...s, premiumOverride: null };
-    const calls = bothCalls(channels, open, x, day, f.tradeFrom, sz, vix, records, f, opt, side);
-    return { kind, open, share, ...bestTrade(channels, open, x, day, f.tradeFrom, sz, vix, records, f, opt), calls, best: calls[0] ?? null };
+    const r = bestTrade(channels, open, x, day, f.tradeFrom, sz, vix, records, f, opt, side, { low: open, high: open, adr });
+    return { kind, open, share, ...r, calls: r.best ? [r.best] : [] };
   });
   return { day, scenarios };
 }

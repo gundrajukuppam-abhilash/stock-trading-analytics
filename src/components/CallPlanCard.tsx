@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { fmtDate } from "@/lib/format";
 import { px } from "@/lib/nifty-channels";
 import { type CallPlan, DEFAULT_SETTINGS, type TraderSettings } from "@/lib/nifty-options";
-import type { DayPlan, PlannedTrade } from "@/lib/nifty-plan";
+import { type DayPlan, type PlannedTrade, t1Lots } from "@/lib/nifty-plan";
 import type { GapKind, GapStats, Scenario } from "@/lib/nifty-scenarios";
 
 const STORE = "tl_trader_settings";
@@ -128,12 +128,13 @@ const box: React.CSSProperties = {
 };
 
 /** Entry / SL / Target as a tight grid: label, index level, call premium — numbers lined up. */
-function Levels({ entryLabel, entry, stop, target, plan }: { entryLabel: string; entry: number; stop: number; target: number; plan: CallPlan | null }) {
+function Levels({ entryLabel, entry, stop, t1, target, plan }: { entryLabel: string; entry: number; stop: number; t1?: number; target: number; plan: CallPlan | null }) {
   const ce = (v: number | undefined) => (v === undefined ? "" : `${plan?.right ?? "CE"} ₹${v.toFixed(0)}`);
   const rows: [string, number, string, string][] = [
     [entryLabel, entry, ce(plan?.premium), ""],
     ["SL", stop, ce(plan?.premiumStop), "neg"],
-    ["Target", target, ce(plan?.premiumTarget), "pos"],
+    ...(t1 !== undefined ? ([["T1", t1, ce(plan?.premiumT1), "pos"]] as [string, number, string, string][]) : []),
+    [t1 !== undefined ? "T2" : "Target", target, ce(plan?.premiumTarget), "pos"],
   ];
   return (
     <div className="levels">
@@ -218,7 +219,8 @@ function Open({ t, ltp, ctx }: { t: PlannedTrade; ltp: number; ctx: PanelCtx }) 
   return (
     <div>
       <div style={{ fontWeight: 700, color: sideColor(t.side), fontSize: 13 }}>{callTitle(p, ctx.sym, t.side)}</div>
-      <Levels entryLabel="Bought" entry={t.entry} stop={t.stop} target={t.target} plan={p} />
+      <Levels entryLabel="Bought" entry={t.entry} stop={t.stop} t1={t.t1Index === undefined ? t.t1 : undefined} target={t.target} plan={p} />
+      {t.t1Index !== undefined && <div className="muted">T1 hit: {t1Lots(p.lots)} lot{t1Lots(p.lots) > 1 ? "s" : ""} booked, SL at cost</div>}
       <div className="levels-row" style={{ marginTop: 2 }}>
         <span>Now</span>
         <strong>{pts(ltp)}</strong>
@@ -240,21 +242,25 @@ export interface NextTrade {
   setup: string;
   entry: number;
   stop: number;
+  t1: number;
   target: number;
   plan: CallPlan | null;
 }
 
 /** Reward to risk from the chart levels, as "1:1.8". */
-const rr = (t: { entry: number; stop: number; target: number }) => `1:${(Math.abs(t.target - t.entry) / Math.abs(t.entry - t.stop)).toFixed(1)}`;
+const rr = (t: { entry: number; stop: number; t1: number; target: number }) => {
+  const r = Math.abs(t.entry - t.stop);
+  return `1:${(Math.abs(t.t1 - t.entry) / r).toFixed(1)} / 1:${(Math.abs(t.target - t.entry) / r).toFixed(1)}`;
+};
 
 /** One call: BUY CE / PE title and its levels. */
-function Call({ t, sym, first }: { t: { side: Side; entry: number; stop: number; target: number; plan: CallPlan | null }; sym: string; first: boolean }) {
+function Call({ t, sym, first }: { t: { side: Side; entry: number; stop: number; t1: number; target: number; plan: CallPlan | null }; sym: string; first: boolean }) {
   return (
     <div style={first ? undefined : { marginTop: 6, paddingTop: 6, borderTop: "1px solid var(--border)" }}>
       <div style={{ fontWeight: 700, color: sideColor(t.side), fontSize: 13 }}>
         {callTitle(t.plan, sym, t.side)} <span className="muted" style={{ fontWeight: 400 }}>· R:R {rr(t)}</span>
       </div>
-      <Levels entryLabel={buyAt(t.side)} entry={t.entry} stop={t.stop} target={t.target} plan={t.plan} />
+      <Levels entryLabel={buyAt(t.side)} entry={t.entry} stop={t.stop} t1={t.t1} target={t.target} plan={t.plan} />
       {noFit(t.plan, sym) && <div className="muted">{noFit(t.plan, sym)}</div>}
     </div>
   );

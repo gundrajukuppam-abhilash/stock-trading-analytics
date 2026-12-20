@@ -145,6 +145,8 @@ export interface CallPlan {
   risk: number;
   /** Rupees gained at the target, for the lots shown. */
   reward: number;
+  /** Premium at the first target (T1), when one is given. */
+  premiumT1?: number;
 }
 
 /**
@@ -162,6 +164,8 @@ export function planCall(
   indexReward: number,
   opt: OptionSpec = NIFTY_OPTIONS,
   right: OptionRight = "CE",
+  /** Index points to the first target (T1), if any. */
+  indexT1?: number,
 ): CallPlan | null {
   if (!(s.lotSize > 0)) return null;
   const strike = Math.round(Math.round(spot / opt.strikeStep) * opt.strikeStep * 100) / 100;
@@ -197,5 +201,6 @@ export function planCall(
     premiumTarget,
     risk: lossPerLot * lots,
     reward: (premiumTarget - premium) * s.lotSize * lots,
+    premiumT1: indexT1 !== undefined ? at(indexT1) : undefined,
   };
 }

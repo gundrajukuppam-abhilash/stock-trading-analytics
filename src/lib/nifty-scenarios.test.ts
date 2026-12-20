@@ -69,11 +69,11 @@ describe("tomorrow's plan", () => {
     expect(up.plan!.right).toBe("PE");
   });
 
-  it("offers both a CE and a PE, favoured side first", () => {
-    const flat = by("flat");
-    expect(flat.calls.map((t) => t.plan!.right).sort()).toEqual(["CE", "PE"]);
+  it("gives one side only: the one price action favours", () => {
+    for (const sc of plan.scenarios) expect(sc.calls.length).toBeLessThanOrEqual(1);
     const bear = tomorrowPlan(bars, [{ key: "c", label: "Test", ch }], stats, DEFAULT_SETTINGS, 13, null, undefined, undefined, "down");
-    expect(bear.scenarios[1].calls[0].side).toBe("down");
-    expect(bear.scenarios[1].best!.plan!.right).toBe("PE");
+    expect(bear.scenarios.every((sc) => sc.calls.every((t) => t.plan!.right === "PE"))).toBe(true);
+    const bull = tomorrowPlan(bars, [{ key: "c", label: "Test", ch }], stats, DEFAULT_SETTINGS, 13, null, undefined, undefined, "up");
+    expect(bull.scenarios.every((sc) => sc.calls.every((t) => t.plan!.right === "CE"))).toBe(true);
   });
 });

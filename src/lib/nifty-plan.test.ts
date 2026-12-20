@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Bar15, Channel } from "./nifty-channels";
 import { DEFAULT_SETTINGS } from "./nifty-options";
-import { playDay, playSessions, trendSide } from "./nifty-plan";
+import { avgDailyRange, playDay, playSessions, t1Lots, targets, trendSide } from "./nifty-plan";
 
 // Flat channel: bottom 1000, middle 1100, top 1200.
 const flat: Channel = { kind: "yours", i0: 0, m: 0, at: 0, low: 1000, up: 1200 };
@@ -41,7 +41,9 @@ describe("day replay", () => {
     const bars = day("2026-12-01", { 2: [1110, 1112, 1108, 1110], 3: [1108, 1109, 1080, 1085], 4: [1085, 1088, 1060, 1062], 5: [1062, 1064, 995, 1005] });
     for (let k = 6; k < 25; k++) bars[k] = { ...bars[k], open: 1005, high: 1007, low: 1003, close: 1005 };
     const d = playDay(bars, "2026-12-01", bars.length - 1, sources, s, null);
-    expect(d.trades[0]).toMatchObject({ side: "down", name: "MIDDLE BREAK DOWN", entryIndex: 3, entry: 1085, result: "target", exitPrice: 1000, points: 85 });
+    expect(d.trades[0]).toMatchObject({ side: "down", name: "MIDDLE BREAK DOWN", entryIndex: 3, entry: 1085, result: "target", exitPrice: 1000, t1: 1042.5 });
+    // T1 halfway (no line in between): 2 of 3 lots book 42.5 points there, the last lot 85 at T2.
+    expect(d.trades[0].points).toBeCloseTo((2 * 42.5 + 85) / 3, 6);
     expect(d.trades[0].plan!.right).toBe("PE");
     expect(d.trades[0].rupees).toBeGreaterThan(0);
   });
@@ -105,5 +107,41 @@ describe("price-action side", () => {
     const bars = day("2026-12-01", { 3: BREAK }, 8);
     expect(playDay(bars, "2026-12-01", bars.length - 1, sources, s, null, undefined, undefined, "down").trades).toHaveLength(0);
     expect(playDay(bars, "2026-12-01", bars.length - 1, sources, s, null, undefined, undefined, "up").trades).toHaveLength(1);
+  });
+});
+
+describe("targets", () => {
+  it("caps T2 within the average daily range and puts T1 on the nearest line at least 1R away", () => {
+    // CE from 1110, 20-point risk, channel top 1400; typical day 300 → T2 at most 150 from entry (1260).
+    const t = targets("up", 1110, 20, 1400, { low: 1080, high: 1115, adr: 300 }, [1100, 1120, 1200, 1400]);
+    expect(t.t2).toBe(1260);
+    expect(t.t1).toBe(1200); // 1120 is under 1R away
+    expect(t.reward).toBe(150);
+    // Late in a day that already ran: low 1000 + range 200 caps the CE at 1200, under the half-range cap.
+    expect(targets("up", 1150, 20, 1400, { low: 1000, high: 1160, adr: 200 }, []).t2).toBe(1200);
+    const pe = targets("down", 1190, 30, 900, { low: 1150, high: 1200, adr: 300 }, []);
+    expect(pe.t2).toBe(1040);
+    expect(pe.t1).toBe(1115); // halfway
+  });
+
+  it("averages the daily high–low range of earlier sessions", () => {
+    const bars: Bar15[] = ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"].flatMap((d, k) => [
+      { t: 0, day: d, time: "09:15", open: 100, high: 110 + k * 10, low: 100, close: 105 },
+      { t: 0, day: d, time: "09:30", open: 100, high: 105, low: 90, close: 95 },
+    ]);
+    expect(avgDailyRange(bars, "2026-12-04")).toBeCloseTo((20 + 30 + 40) / 3, 6);
+    expect(avgDailyRange(bars, "2026-12-03")).toBeNull();
+  });
+});
+
+describe("rupees", () => {
+  it("are the premium change on the lots, after Zerodha charges", () => {
+    const bars = day("2026-12-01", { 3: BREAK, 4: [1115, 1118, 1112, 1116], 5: [1116, 1205, 1110, 1190], 6: [1190, 1192, 1185, 1188] });
+    const t = playDay(bars, "2026-12-01", bars.length - 1, sources, s, null).trades[0];
+    // Live premium given (50): premium moves by delta; the gross is reduced by charges.
+    const p = t.plan!;
+    const gross = p.delta * ((t.t1 - t.entry) * t1Lots(p.lots) + (t.target - t.entry) * (p.lots - t1Lots(p.lots))) * s.lotSize;
+    expect(t.rupees!).toBeLessThan(gross);
+    expect(t.rupees!).toBeGreaterThan(gross - 300);
   });
 });
