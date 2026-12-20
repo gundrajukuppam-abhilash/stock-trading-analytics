@@ -1,7 +1,7 @@
 import "server-only";
 import { type Bar15, frameOf, type FrameId, parseYahoo15m, parseYahooBars } from "./nifty-channels";
 import type { Ticker } from "./symbols";
-import { realisedVol } from "./nifty-data-math";
+import { percentileRank, realisedVol, rollingVol } from "./nifty-data-math";
 import { istDate } from "./instruments";
 import type { DailyBar } from "./nifty-stats";
 
@@ -114,6 +114,26 @@ export async function fetchRealisedVol(sym: Ticker): Promise<number | null> {
     if (!res.ok) return null;
     const closes = parseYahooBars(await res.json(), frameOf("1d")).map((b) => b.close);
     return realisedVol(closes);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Volatility rank, 0–100: where today's volatility sits in the last year. Nifty: India VIX against its daily
+ * closes; a stock: its 20-day realised volatility against the same measure over the year. High means option
+ * premiums are expensive for a buyer.
+ */
+export async function fetchVolRank(sym: Ticker, isIndex: boolean): Promise<number | null> {
+  try {
+    const ticker = isIndex ? "^INDIAVIX" : sym.yahoo;
+    const res = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?interval=1d&range=${isIndex ? "1y" : "2y"}`, {
+      headers: { "User-Agent": "Mozilla/5.0 (compatible; TradeLens/1.0)", Accept: "application/json" },
+      next: { revalidate: 3600 },
+    });
+    if (!res.ok) return null;
+    const closes = parseYahooBars(await res.json(), frameOf("1d")).map((b) => b.close);
+    return percentileRank(isIndex ? closes : rollingVol(closes).slice(-252));
   } catch {
     return null;
   }

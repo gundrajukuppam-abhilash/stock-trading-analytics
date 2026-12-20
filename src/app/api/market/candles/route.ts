@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { FRAME_IDS, type FrameId } from "@/lib/nifty-channels";
-import { fetchCandles, fetchIndiaVix, fetchRealisedVol, refreshFor } from "@/lib/nifty-data";
+import { fetchCandles, fetchIndiaVix, fetchRealisedVol, fetchVolRank, refreshFor } from "@/lib/nifty-data";
 import { NIFTY, symbolOf } from "@/lib/symbols";
 
 // Public: candles for the Nifty 50 index or one of its stocks, on one timeframe. No Zerodha login is needed.
@@ -11,9 +11,9 @@ export async function GET(req: Request) {
   const tf = (url.searchParams.get("tf") ?? "15m") as FrameId;
   if (!sym || !FRAME_IDS.includes(tf)) return NextResponse.json({ error: "Unknown symbol or timeframe." }, { status: 400 });
   try {
-    const [bars, vol] = await Promise.all([fetchCandles(sym, tf), sym === NIFTY ? fetchIndiaVix() : fetchRealisedVol(sym)]);
+    const [bars, vol, volRank] = await Promise.all([fetchCandles(sym, tf), sym === NIFTY ? fetchIndiaVix() : fetchRealisedVol(sym), fetchVolRank(sym, sym === NIFTY)]);
     return NextResponse.json(
-      { symbol: sym.code, tf, bars, vol, volSource: sym === NIFTY ? "India VIX" : "20-day realised volatility", updatedAt: new Date().toISOString() },
+      { symbol: sym.code, tf, bars, vol, volRank, volSource: sym === NIFTY ? "India VIX" : "20-day realised volatility", updatedAt: new Date().toISOString() },
       { headers: { "Cache-Control": `public, s-maxage=${refreshFor(tf)}, stale-while-revalidate=600` } },
     );
   } catch (err) {

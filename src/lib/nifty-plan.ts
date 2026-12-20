@@ -6,11 +6,14 @@
 import { estimateCharges } from "./charges";
 import { type Bar15, type ChannelFinder, type Frame, lineAt, NIFTY_15M, readSignals, type SetupName } from "./nifty-channels";
 import { contextLookup } from "./strategy";
-import { type CallPlan, NIFTY_OPTIONS, type OptionSpec, optionPrice, planCall, type TraderSettings, yearsTo } from "./nifty-options";
+import { buyerBlock, type CallPlan, NIFTY_OPTIONS, type OptionSpec, optionPrice, planCall, type TraderSettings, yearsTo } from "./nifty-options";
+import { levelLines, dayLevels, levelSignals } from "./day-levels";
 
-export const LONG_SETUPS: SetupName[] = ["MIDDLE BREAK UP", "BOTTOM REJECTION"];
+export const LONG_SETUPS: SetupName[] = ["MIDDLE BREAK UP", "BOTTOM REJECTION", "PDL TRAP", "OR BREAK UP"];
 /** Bearish setups, traded by buying a put. */
-export const PUT_SETUPS: SetupName[] = ["MIDDLE BREAK DOWN", "TOP REJECTION"];
+export const PUT_SETUPS: SetupName[] = ["MIDDLE BREAK DOWN", "TOP REJECTION", "PDH TRAP", "OR BREAK DOWN"];
+/** Channel key for trades on the day's own levels (yesterday's high/low, opening range). */
+export const LEVELS_KEY = "levels";
 export const PLAN_SETUPS: SetupName[] = [...LONG_SETUPS, ...PUT_SETUPS];
 export const MAX_TRADES = 2;
 /** Sessions averaged for the daily range that caps targets. */
@@ -213,17 +216,23 @@ export function playDay(
     high = Math.max(high, b.high);
     if (open || trades.length >= MAX_TRADES || lossSoFar() >= s.dailyLoss || i < 1) continue;
     const chs = sources.map((src) => ({ src, ch: src.find(bars, i + 1) }));
-    const lines = chs.flatMap(({ ch }) => (ch ? Object.values(lineAt(ch, i)) : []));
-    for (const { src, ch } of chs) {
-      if (!ch) continue;
-      for (const sig of readSignals(bars, i, ch, f)) {
+    const L = f.intraday ? dayLevels(bars, i) : null;
+    const lines = [...chs.flatMap(({ ch }) => (ch ? Object.values(lineAt(ch, i)) : [])), ...(L ? levelLines(L) : [])];
+    // Channel setups first, then the day's own levels.
+    const groups = [
+      ...chs.filter(({ ch }) => ch).map(({ src, ch }) => ({ key: src.key, sigs: readSignals(bars, i, ch!, f) })),
+      { key: LEVELS_KEY, sigs: levelSignals(bars, i, f) },
+    ];
+    for (const { key, sigs } of groups) {
+      for (const sig of sigs) {
         if (!sig.tradable || !PLAN_SETUPS.includes(sig.name) || (side && sig.side !== side)) continue;
         const tg = targets(sig.side, sig.entry, sig.risk, sig.target, { low, high, adr }, lines);
         if (!(tg.reward > MIN_REWARD_RISK * sig.risk)) continue;
         const dir = sig.side === "up" ? 1 : -1;
         const plan = planCall(s, sig.entry, b.day, b.time, vix, sig.risk, tg.reward, opt, sig.side === "up" ? "CE" : "PE", (tg.t1 - sig.entry) * dir);
         if (!plan || plan.lots === 0) continue;
-        open = { channel: src.key, name: sig.name, side: sig.side, entryIndex: i, entry: sig.entry, stop: sig.stop, t1: tg.t1, target: tg.t2, plan };
+        if (buyerBlock(plan, sig.entry, (tg.t1 - sig.entry) * dir, b.day, b.time, vix)) continue;
+        open = { channel: key, name: sig.name, side: sig.side, entryIndex: i, entry: sig.entry, stop: sig.stop, t1: tg.t1, target: tg.t2, plan };
         trades.push(open);
         break;
       }

@@ -8,7 +8,7 @@ import { type AlgoTrade, type Bias, type DayContext, type StrategyConfig, contex
  * Read-only analysis; never places orders.
  */
 
-export type EntryMode = StrategyConfig["entry"] | "both";
+export type EntryMode = StrategyConfig["entry"] | "both" | "all";
 
 export type SetupState =
   | "long_active" // a long signal fired this session and hasn't hit stop/target
@@ -76,7 +76,8 @@ export function scanSymbol(
   const today = istDate(now.toISOString());
   const live = sessionDate === today && marketIsOpen(now) && istTime(lastCandle.time) < MARKET_CLOSE;
 
-  const modes: StrategyConfig["entry"][] = mode === "both" ? ["pdhl_breakout", "inside_bar"] : [mode];
+  const modes: StrategyConfig["entry"][] =
+    mode === "all" ? ["pdhl_breakout", "inside_bar", "pdhl_trap", "orb"] : mode === "both" ? ["pdhl_breakout", "inside_bar"] : [mode];
   const trades = modes
     .flatMap((entry) => simulate(symbol, sortedDaily, sortedM15, { ...cfg, entry }, { liveDate: live ? sessionDate : undefined }))
     .sort((a, b) => a.entryTime.localeCompare(b.entryTime));

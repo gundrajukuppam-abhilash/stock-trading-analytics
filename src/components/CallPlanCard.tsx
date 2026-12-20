@@ -6,6 +6,8 @@ import { px } from "@/lib/nifty-channels";
 import { type CallPlan, DEFAULT_SETTINGS, type TraderSettings } from "@/lib/nifty-options";
 import { type DayPlan, type PlannedTrade, t1Lots } from "@/lib/nifty-plan";
 import type { GapKind, GapStats, Scenario } from "@/lib/nifty-scenarios";
+import type { GradeResult } from "@/lib/signal-grade";
+import type { LeanRead } from "@/lib/day-lean";
 
 const STORE = "tl_trader_settings";
 export const rs = (n: number) => `₹${Math.round(Math.abs(n)).toLocaleString("en-IN")}`;
@@ -22,6 +24,20 @@ export interface PanelCtx {
   from: string;
   /** Candle name for trigger text ("15-min"). */
   candle: string;
+  /** The session's lean from the higher-timeframe channels. */
+  lean?: LeanRead;
+}
+
+/** "Day ▲ positive", with the channel votes as a tooltip. */
+function LeanTag({ lean }: { lean?: LeanRead }) {
+  if (!lean) return null;
+  const [mark, color] = lean.lean === "positive" ? ["▲", "var(--profit)"] : lean.lean === "negative" ? ["▼", "var(--loss)"] : ["◆", "var(--text-2)"];
+  const tip = lean.votes.map((v) => `${v.tf} ${v.channel}: ${v.vote > 0 ? "+1" : v.vote < 0 ? "−1" : "0"} (${v.why})`).join("\n");
+  return (
+    <span style={{ color, fontWeight: 600 }} title={`Higher-timeframe channels, score ${lean.score}:\n${tip}`}>
+      {" "}· Day {mark} {lean.lean}
+    </span>
+  );
 }
 export const NIFTY_CTX: PanelCtx = { sym: "NIFTY", exit: "15:15", from: "09:30", candle: "15-min" };
 
@@ -173,9 +189,12 @@ export function PlanPanel({
   next = [],
   ctx = NIFTY_CTX,
   priced = "estimates",
+  openGrade = null,
   onHide,
 }: {
   ctx?: PanelCtx;
+  /** Grade of the trade being held, if any. */
+  openGrade?: GradeResult | null;
   /** Where premiums come from: "estimates", or Kite's prices. */
   priced?: string;
   /** The next CE and PE that could trigger, favoured side first. */
@@ -197,7 +216,7 @@ export function PlanPanel({
   return (
     <div style={box}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-        {open ? <Open t={open} ltp={ltp} ctx={ctx} /> : today?.blocked ? <Blocked /> : <Wait next={nextSession} trades={next} sym={ctx.sym} />}
+        {open ? <Open t={open} ltp={ltp} ctx={ctx} grade={openGrade} /> : today?.blocked ? <Blocked /> : <Wait next={nextSession} trades={next} sym={ctx.sym} lean={ctx.lean} />}
         <HideBtn onHide={onHide} />
       </div>
       {closed.length > 0 && (
@@ -213,12 +232,29 @@ export function PlanPanel({
   );
 }
 
-function Open({ t, ltp, ctx }: { t: PlannedTrade; ltp: number; ctx: PanelCtx }) {
+/** The grade letter, A/B/C. */
+function GradeTag({ g }: { g?: GradeResult | null }) {
+  if (!g) return null;
+  const color = g.grade === "A" ? "var(--profit)" : g.grade === "B" ? "var(--text-2)" : "var(--loss)";
+  return (
+    <span style={{ marginLeft: 6, padding: "0 5px", border: `1px solid ${color}`, borderRadius: 4, color, fontWeight: 700, fontSize: 11 }} title={g.misses.length ? g.misses.join(", ") : "All checks agree"}>
+      {g.grade}
+    </span>
+  );
+}
+/** What disagrees with the call, one muted line. */
+const Misses = ({ g }: { g?: GradeResult | null }) => (g && g.misses.length ? <div className="muted">{g.misses.join(" · ")}</div> : null);
+
+function Open({ t, ltp, ctx, grade }: { t: PlannedTrade; ltp: number; ctx: PanelCtx; grade?: GradeResult | null }) {
   const p = t.plan!;
   const now = (ltp - t.entry) * (t.side === "up" ? 1 : -1) * p.delta * (p.cost / p.premium);
   return (
     <div>
-      <div style={{ fontWeight: 700, color: sideColor(t.side), fontSize: 13 }}>{callTitle(p, ctx.sym, t.side)}</div>
+      <div style={{ fontWeight: 700, color: sideColor(t.side), fontSize: 13 }}>
+        {callTitle(p, ctx.sym, t.side)}
+        <GradeTag g={grade} />
+      </div>
+      <Misses g={grade} />
       <Levels entryLabel="Bought" entry={t.entry} stop={t.stop} t1={t.t1Index === undefined ? t.t1 : undefined} target={t.target} plan={p} />
       {t.t1Index !== undefined && <div className="muted">T1 hit: {t1Lots(p.lots)} lot{t1Lots(p.lots) > 1 ? "s" : ""} booked, SL at cost</div>}
       <div className="levels-row" style={{ marginTop: 2 }}>
@@ -245,6 +281,7 @@ export interface NextTrade {
   t1: number;
   target: number;
   plan: CallPlan | null;
+  grade?: GradeResult | null;
 }
 
 /** Reward to risk from the chart levels, as "1:1.8". */
@@ -254,22 +291,28 @@ const rr = (t: { entry: number; stop: number; t1: number; target: number }) => {
 };
 
 /** One call: BUY CE / PE title and its levels. */
-function Call({ t, sym, first }: { t: { side: Side; entry: number; stop: number; t1: number; target: number; plan: CallPlan | null }; sym: string; first: boolean }) {
+function Call({ t, sym, first }: { t: { side: Side; entry: number; stop: number; t1: number; target: number; plan: CallPlan | null; grade?: GradeResult | null }; sym: string; first: boolean }) {
   return (
     <div style={first ? undefined : { marginTop: 6, paddingTop: 6, borderTop: "1px solid var(--border)" }}>
       <div style={{ fontWeight: 700, color: sideColor(t.side), fontSize: 13 }}>
         {callTitle(t.plan, sym, t.side)} <span className="muted" style={{ fontWeight: 400 }}>· R:R {rr(t)}</span>
+        <GradeTag g={t.grade} />
       </div>
+      <Misses g={t.grade} />
       <Levels entryLabel={buyAt(t.side)} entry={t.entry} stop={t.stop} t1={t.t1} target={t.target} plan={t.plan} />
       {noFit(t.plan, sym) && <div className="muted">{noFit(t.plan, sym)}</div>}
     </div>
   );
 }
 
-function Wait({ next, trades, sym }: { next: boolean; trades: NextTrade[]; sym: string }) {
+function Wait({ next, trades, sym, lean }: { next: boolean; trades: NextTrade[]; sym: string; lean?: LeanRead }) {
   return (
     <div>
-      <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 2 }}>◆ {next ? "Next session" : "Wait"}{trades.length ? " · whichever triggers" : " · no call yet"}</div>
+      <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 2 }}>
+        ◆ {next ? "Next session" : "Wait"}
+        {trades.length > 1 ? " · whichever triggers" : trades.length ? "" : " · no call yet"}
+        <LeanTag lean={lean} />
+      </div>
       {trades.map((t, k) => (
         <Call key={t.side} t={t} sym={sym} first={k === 0} />
       ))}
@@ -307,7 +350,10 @@ export function ScenarioPanel({
   return (
     <div style={box}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-        <div style={{ fontWeight: 700, fontSize: 13 }}>{shortDate(day)} · opens ≈ {pts(sc.open)}</div>
+        <div style={{ fontWeight: 700, fontSize: 13 }}>
+          {shortDate(day)} · opens ≈ {pts(sc.open)}
+          <LeanTag lean={ctx.lean} />
+        </div>
         <HideBtn onHide={onHide} />
       </div>
       <div className="seg" role="tablist" aria-label="Opening scenario" style={{ margin: "6px 0", display: "flex" }}>

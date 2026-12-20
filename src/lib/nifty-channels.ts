@@ -380,13 +380,22 @@ export function channelFromTaps(bars: Bar15[], taps: { i: number; price: number 
   return { line: width > 0 ? "bottom" : "top", t1: bars[p.i].t, p1: r(p.price), t2: bars[q.i].t, p2: r(q.price), width: r(Math.abs(width)) };
 }
 
-export type SetupName = "TOP REJECTION" | "BOTTOM REJECTION" | "MIDDLE BREAK UP" | "MIDDLE BREAK DOWN";
-export const SETUP_NAMES: SetupName[] = ["MIDDLE BREAK UP", "BOTTOM REJECTION", "TOP REJECTION", "MIDDLE BREAK DOWN"];
+/** The four channel setups. */
+export type ChannelSetup = "TOP REJECTION" | "BOTTOM REJECTION" | "MIDDLE BREAK UP" | "MIDDLE BREAK DOWN";
+/** Setups on the day's own levels (day-levels.ts): a failed break of yesterday's high/low, and the opening range break. */
+export type LevelSetup = "PDL TRAP" | "PDH TRAP" | "OR BREAK UP" | "OR BREAK DOWN";
+export type SetupName = ChannelSetup | LevelSetup;
+export const SETUP_NAMES: ChannelSetup[] = ["MIDDLE BREAK UP", "BOTTOM REJECTION", "TOP REJECTION", "MIDDLE BREAK DOWN"];
+export const LEVEL_SETUPS: LevelSetup[] = ["PDL TRAP", "OR BREAK UP", "PDH TRAP", "OR BREAK DOWN"];
 export const SETUP_LABEL: Record<SetupName, string> = {
   "TOP REJECTION": "Top rejection",
   "BOTTOM REJECTION": "Bottom rejection",
   "MIDDLE BREAK UP": "Middle-line break up",
   "MIDDLE BREAK DOWN": "Middle-line break down",
+  "PDL TRAP": "Failed breakdown (PDL trap)",
+  "PDH TRAP": "Failed breakout (PDH trap)",
+  "OR BREAK UP": "Opening range break up",
+  "OR BREAK DOWN": "Opening range break down",
 };
 /** How close counts as touching a line, in points. */
 export const TOUCH = 15;
