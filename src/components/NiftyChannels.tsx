@@ -23,7 +23,9 @@ import {
   type SetupRecord,
   triggers,
 } from "@/lib/nifty-channels";
-import CallPlanCard from "./CallPlanCard";
+import { type ChannelSource, LONG_SETUPS, playSessions } from "@/lib/nifty-plan";
+import { planCall } from "@/lib/nifty-options";
+import { PlanPanel, TradeSettingsBar, useTraderSettings } from "./CallPlanCard";
 import CandleChart, { type ChannelDraw } from "./CandleChart";
 
 type AutoKey = "rising" | "falling" | "intraday";
@@ -46,7 +48,7 @@ export interface Item {
 const SESSIONS = [3, 5, 10, 15, 20];
 const STORE = "tl_nifty_channels";
 const OLD_STORE = "tl_nifty_channel";
-const REFRESH_MS = 2 * 60 * 1000;
+const REFRESH_MS = 60 * 1000;
 
 const fmt = (n: number) => Math.round(n).toLocaleString("en-IN");
 const signed = (n: number) => `${n >= 0 ? "+" : "−"}${Math.abs(Math.round(n)).toLocaleString("en-IN")}`;
@@ -82,6 +84,8 @@ export default function NiftyChannels() {
   const [drawn, setDrawn] = useState<ManualChannel[]>([]);
   const [taps, setTaps] = useState<{ i: number; price: number }[] | null>(null);
   const [typing, setTyping] = useState(false);
+  const [trader, setTrader] = useTraderSettings();
+  const [panel, setPanel] = useState(true);
 
   useEffect(() => {
     if (window.matchMedia("(max-width: 600px)").matches) setSessions(5);
@@ -110,11 +114,13 @@ export default function NiftyChannels() {
         })
         .catch((e) => live && setError(e instanceof Error ? e.message : "Could not load 15-minute prices"));
     load();
-    // While the market is open, fetch again every couple of minutes.
+    // While the market is open, fetch every minute, and re-check which candles have closed every 15 seconds.
     const id = setInterval(() => marketOpen() && load(), REFRESH_MS);
+    const tick = setInterval(() => marketOpen() && setNow(nowSec()), 15 * 1000);
     return () => {
       live = false;
       clearInterval(id);
+      clearInterval(tick);
     };
   }, []);
 
@@ -134,6 +140,21 @@ export default function NiftyChannels() {
     });
     return out;
   }, [bars, auto, drawn]);
+
+  // Replays the visible sessions the way the trade panel runs live: one call at a time, your limits applied.
+  const sources: ChannelSource[] = useMemo(
+    () => [
+      ...AUTO_KEYS.map((k) => ({ key: k, label: AUTO[k].label, find: AUTO[k].find })),
+      ...drawn.map((d, j) => ({ key: `drawn${j}`, label: drawn.length > 1 ? `Yours ${j + 1}` : "Yours", find: (b: Bar15[], n: number) => manualChannel(b, d, n) })),
+    ],
+    [drawn],
+  );
+  const plays = useMemo(() => {
+    if (!bars || bars.length < 2 * PER_DAY) return [];
+    const days = [...new Set(bars.map((b) => b.day))];
+    const from = bars.findIndex((b) => b.day === days[Math.max(0, days.length - sessions)]);
+    return playSessions(bars, from, bars.length - 1, sources, trader, vix);
+  }, [bars, sources, trader, vix, sessions]);
 
   // The walk-forward test redraws each channel at every candle, so run it after the page has painted.
   const [records, setRecords] = useState<Partial<Record<AutoKey, SetupRecord[]>> | null>(null);
@@ -162,10 +183,46 @@ export default function NiftyChannels() {
   const days = [...new Set(bars.map((b) => b.day))];
   const firstDay = days[Math.max(0, days.length - sessions)];
   const start = bars.findIndex((b) => b.day === firstDay);
-  const visible = bars.slice(start);
+  const formingBar = raw && raw.length > n && raw[raw.length - 1].day === last.day ? raw[raw.length - 1] : null;
+  const visible = formingBar ? [...bars.slice(start), formingBar] : bars.slice(start);
+  const ltp = formingBar?.close ?? last.close;
+  const labelOf = (k: string) => items.find((it) => it.key === k)?.label ?? sources.find((x) => x.key === k)?.label ?? k;
+  const today = plays.length && plays[plays.length - 1].day === last.day ? plays[plays.length - 1] : null;
+  const marks = plays.flatMap((d) =>
+    d.trades
+      .filter((t) => t.entryIndex >= start)
+      .map((t) => ({
+        key: `${t.entryIndex}${t.channel}`,
+        i: t.entryIndex - start,
+        entry: t.entry,
+        exitI: t.exitIndex !== undefined ? t.exitIndex - start : n - 1 - start,
+        exit: t.exitPrice ?? ltp,
+        tone: (t.result ? ((t.points ?? 0) > 0 ? "good" : (t.points ?? 0) < 0 ? "bad" : "flat") : "open") as "good" | "bad" | "flat" | "open",
+        label: t.name === "MIDDLE BREAK UP" ? "MB" : "BR",
+      })),
+  );
+  const open = today?.open ?? null;
+  const planLines = open
+    ? [
+        { key: "t", from: open.entryIndex - start, price: open.target, label: `T ${fmt(open.target)}`, color: "var(--profit)", dash: true },
+        { key: "e", from: open.entryIndex - start, price: open.entry, label: `Buy ${fmt(open.entry)}`, color: "var(--accent)" },
+        { key: "s", from: open.entryIndex - start, price: open.stop, label: `SL ${fmt(open.stop)}`, color: "var(--loss)", dash: true },
+      ]
+    : [];
+  const watch = items
+    .flatMap((it) =>
+      triggers(it.ch, last, n)
+        .filter((t) => LONG_SETUPS.includes(t.name))
+        .map((t) => ({ channel: it.key, text: `${SETUP_LABEL[t.name]} — ${t.text.replace(/ Target .*$/, "")}`, near: Math.abs(lineAt(it.ch, n).mid - ltp) })),
+    )
+    .sort((a, b) => a.near - b.near);
+  const previewPlan = planCall(trader, ltp, last.day, last.time, vix, 40, 80);
+  const preview = previewPlan
+    ? `If one triggers: ${Math.min(trader.maxLots, Math.floor(trader.capital / (previewPlan.premium * trader.lotSize)))} × ${previewPlan.strike} CE (${fmtDate(previewPlan.expiry).replace(/ \d{2,4}$/, "")}) at ≈ ₹${previewPlan.premium.toFixed(0)}`
+    : null;
   const sessionDone = last.time === "15:15";
   // Project to the end of the current session, or through the whole next one once today is over.
-  const future = sessionDone ? PER_DAY : Math.max(1, (15 * 60 + 15 - (Number(last.time.slice(0, 2)) * 60 + Number(last.time.slice(3)))) / 15);
+  const future = Math.max(1, (sessionDone ? PER_DAY : (15 * 60 + 15 - (Number(last.time.slice(0, 2)) * 60 + Number(last.time.slice(3)))) / 15) - (formingBar ? 1 : 0));
   const shown = items.filter((it) => (it.auto ? show[it.key] : show.drawn));
   const draws: ChannelDraw[] = shown.map(({ key, label, color, ch }) => ({ key, label, color, i0: ch.i0 - start, at: ch.at - start, m: ch.m, low: ch.low, up: ch.up }));
   const brokenDrawn = drawn.length - items.filter((it) => !it.auto).length;
@@ -187,7 +244,8 @@ export default function NiftyChannels() {
             <h2 style={{ margin: 0 }}>Nifty 50 · 15-minute channels</h2>
             <div className="muted small">
               Last completed candle {fmtDate(last.day)} {last.time} · close {fmt(last.close)}
-              {marketOpen() ? " · market open, refreshes every 2 minutes" : " · market closed"}
+              {formingBar ? ` · live ${fmt(ltp)} (${formingBar.time} candle forming)` : ""}
+              {marketOpen() ? " · updates every minute" : " · market closed"}
             </div>
           </div>
           <div className="filters" style={{ margin: 0 }}>
@@ -246,6 +304,7 @@ export default function NiftyChannels() {
             </span>
           ))}
         </div>
+        <TradeSettingsBar s={trader} onChange={setTrader} strikeLabel={open?.plan ? `(${open.plan.strike} CE you hold)` : previewPlan ? `(${previewPlan.strike} CE)` : ""} estimate={previewPlan && !trader.premiumOverride ? previewPlan.premium : null} />
         {typing && !taps && <ManualForm bars={bars} onSave={(v) => (saveDrawn([...drawn, v]), setTyping(false))} />}
 
         <CandleChart
@@ -257,8 +316,20 @@ export default function NiftyChannels() {
           tipLabel={(b) => `${fmtDate(b.date)} · ${istParts(Number(b.key)).time}`}
           onPick={taps ? pick : undefined}
           draft={(taps ?? []).filter((t) => t.i >= start).map((t) => ({ i: t.i - start, price: t.price }))}
-          height={440}
-          ariaLabel="Nifty 50 15-minute candles with price channels"
+          trades={marks}
+          lines={planLines}
+          forming={!!formingBar}
+          overlay={
+            panel ? (
+              <PlanPanel today={sessionDone && today ? { ...today, open: null, blocked: null } : today} dayLabel={sessionDone ? fmtDate(last.day).replace(/ \d{2,4}$/, "") : "Today"} nextSession={sessionDone} ltp={ltp} forming={formingBar?.time ?? null} labelOf={labelOf} watch={watch} preview={preview} onHide={() => setPanel(false)} />
+            ) : (
+              <button className="btn btn-sm" onClick={() => setPanel(true)}>
+                {open ? "▲ In a trade — show" : "Show trade plan"}
+              </button>
+            )
+          }
+          height={460}
+          ariaLabel="Nifty 50 15-minute candles with price channels and the call-buy plan"
         />
         <div className="legend" style={{ marginTop: 6, flexWrap: "wrap" }}>
           {shown.map((d) => (
@@ -275,6 +346,7 @@ export default function NiftyChannels() {
             <i style={{ background: "var(--grid)" }} />
             Projected (if the channel holds)
           </span>
+          <span>▲ Call bought (MB = middle-line break up, BR = bottom rejection) · ✓ / ✗ exit</span>
         </div>
         <div className="muted small" style={{ marginTop: 6 }}>
           Right-edge numbers are each line&apos;s value for the next candle.{" "}
@@ -285,8 +357,6 @@ export default function NiftyChannels() {
           {brokenDrawn > 0 && " A channel you drew starts before the last 60 sessions of data, so it can't be shown — draw it again."}
         </div>
       </div>
-
-      <CallPlanCard bars={bars} items={items} vix={vix} records={records} />
 
       <NextCandle bars={bars} items={items} />
 

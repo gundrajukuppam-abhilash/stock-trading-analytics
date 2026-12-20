@@ -2,64 +2,60 @@
 
 import { useEffect, useState } from "react";
 import { fmtDate } from "@/lib/format";
-import { type Bar15, readSignals, SETUP_LABEL, type SetupName, type SetupRecord, triggers } from "@/lib/nifty-channels";
-import { DEFAULT_SETTINGS, planCall, type CallPlan, type TraderSettings } from "@/lib/nifty-options";
-import type { Item } from "./NiftyChannels";
+import { SETUP_LABEL } from "@/lib/nifty-channels";
+import { DEFAULT_SETTINGS, type TraderSettings } from "@/lib/nifty-options";
+import type { DayPlan, PlannedTrade } from "@/lib/nifty-plan";
 
 const STORE = "tl_trader_settings";
-const LONG: SetupName[] = ["MIDDLE BREAK UP", "BOTTOM REJECTION"];
-const rs = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
+export const rs = (n: number) => `₹${Math.round(Math.abs(n)).toLocaleString("en-IN")}`;
+const signedRs = (n: number) => `${n >= 0 ? "+" : "−"}${rs(n)}`;
 const pts = (n: number) => Math.round(n).toLocaleString("en-IN");
+const shortDate = (d: string) => fmtDate(d).replace(/ \d{2,4}$/, "");
 
-export default function CallPlanCard({
-  bars,
-  items,
-  vix,
-  records,
-}: {
-  bars: Bar15[];
-  items: Item[];
-  vix: number | null;
-  records: Partial<Record<string, SetupRecord[]>> | null;
-}) {
+export function useTraderSettings(): [TraderSettings, (v: TraderSettings) => void] {
   const [s, setS] = useState<TraderSettings>(DEFAULT_SETTINGS);
-  const [editing, setEditing] = useState(false);
-  const [live, setLive] = useState("");
-
   useEffect(() => {
     try {
       const saved = localStorage.getItem(STORE);
-      if (saved) setS({ ...DEFAULT_SETTINGS, ...JSON.parse(saved) });
+      if (saved) setS({ ...DEFAULT_SETTINGS, ...JSON.parse(saved), premiumOverride: null });
     } catch {
       /* keep defaults */
     }
   }, []);
   const save = (v: TraderSettings) => {
     setS(v);
-    localStorage.setItem(STORE, JSON.stringify(v));
+    const { premiumOverride: _, ...keep } = v;
+    localStorage.setItem(STORE, JSON.stringify(keep));
   };
+  return [s, save];
+}
 
-  const n = bars.length;
-  const last = bars[n - 1];
-  const settings = { ...s, premiumOverride: Number(live) > 0 ? Number(live) : null };
-  const signals = items.flatMap((it) => readSignals(bars, n - 1, it.ch).filter((x) => LONG.includes(x.name)).map((x) => ({ it, x })));
-  const record = (it: Item, name: SetupName) => (it.auto ? records?.[it.key]?.find((r) => r.name === name) : undefined);
-  const watch = items.flatMap((it) => triggers(it.ch, last, n).filter((t) => LONG.includes(t.name)).map((t) => ({ it, t })));
-  const preview = planCall(settings, last.close, last.day, last.time, vix, 40, 80);
-
+/** One line of limits, with an editor and the optional live premium. */
+export function TradeSettingsBar({ s, onChange, strikeLabel, estimate }: { s: TraderSettings; onChange: (v: TraderSettings) => void; strikeLabel: string; estimate: number | null }) {
+  const [editing, setEditing] = useState(false);
   return (
-    <div className="card" style={{ borderLeft: "4px solid var(--profit)" }}>
-      <div className="card-head" style={{ flexWrap: "wrap", gap: 8 }}>
-        <h2 style={{ margin: 0 }}>Call-buy plan · long calls only</h2>
+    <div style={{ marginBottom: 8 }}>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+        <span className="small muted">
+          Long calls only · {rs(s.capital)} · up to {s.maxLots} lots of {s.lotSize} · stop after {rs(s.dailyLoss)} loss or 2 trades
+        </span>
         <button className="btn btn-sm" onClick={() => setEditing(!editing)}>
-          {editing ? "Done" : "Edit my limits"}
+          {editing ? "Done" : "Edit limits"}
         </button>
-      </div>
-      <div className="muted small" style={{ marginBottom: 8 }}>
-        Capital {rs(s.capital)} · up to {s.maxLots} lots of {s.lotSize} · stop for the day after a {rs(s.dailyLoss)} loss · at most 2 trades a day
+        <label className="small" style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+          Live premium {strikeLabel}
+          <input
+            inputMode="decimal"
+            placeholder={estimate ? `≈ ${estimate.toFixed(0)}` : "from Kite"}
+            value={s.premiumOverride ? String(s.premiumOverride) : ""}
+            onChange={(e) => onChange({ ...s, premiumOverride: Number(e.target.value) > 0 ? Number(e.target.value) : null })}
+            style={{ width: 80, height: 28, border: "1px solid var(--border)", borderRadius: 6, background: "var(--surface)", color: "var(--text)", padding: "0 6px" }}
+            aria-label="Live premium from Kite"
+          />
+        </label>
       </div>
       {editing && (
-        <div className="form-grid" style={{ marginBottom: 12 }}>
+        <div className="form-grid" style={{ marginTop: 8 }}>
           {(
             [
               ["capital", "Capital (₹)"],
@@ -71,145 +67,121 @@ export default function CallPlanCard({
             <label key={k} className="field">
               <span className="label">{label}</span>
               <span className="control">
-                <input inputMode="numeric" value={String(s[k] ?? "")} onChange={(e) => save({ ...s, [k]: Number(e.target.value) || 0 })} />
+                <input inputMode="numeric" value={String(s[k] ?? "")} onChange={(e) => onChange({ ...s, [k]: Number(e.target.value) || 0 })} />
               </span>
             </label>
           ))}
         </div>
       )}
+    </div>
+  );
+}
 
-      <label className="field" style={{ maxWidth: 340, marginBottom: 12 }}>
-        <span className="label">
-          Live premium of the {preview ? `${preview.strike} CE, ${fmtDate(preview.expiry)}` : "at-the-money call"} from Kite (optional, makes sizing exact)
-        </span>
-        <span className="control">
-          <input inputMode="decimal" placeholder={preview ? `estimate ${preview.premium.toFixed(0)}` : "premium"} value={live} onChange={(e) => setLive(e.target.value)} />
-        </span>
-      </label>
+const box: React.CSSProperties = {
+  background: "color-mix(in srgb, var(--surface) 92%, transparent)",
+  border: "1px solid var(--border)",
+  borderRadius: 8,
+  padding: "8px 10px",
+  fontSize: 12,
+  lineHeight: 1.45,
+  boxShadow: "0 1px 3px rgba(0,0,0,.12)",
+};
 
-      {signals.length ? (
-        signals.map(({ it, x }) => {
-          const plan = planCall(settings, x.entry, last.day, last.time, vix, x.risk, x.reward);
-          const r = record(it, x.name);
-          return (
-            <div key={it.key + x.name} style={{ borderTop: "1px solid var(--border)", paddingTop: 10, marginTop: 10 }}>
-              <span className="status" style={{ borderColor: x.tradable ? "var(--profit)" : "var(--border)" }}>
-                <span aria-hidden style={{ color: x.tradable ? "var(--profit)" : "var(--text-2)" }}>
-                  {x.tradable ? "▲" : "◆"}
-                </span>
-                {SETUP_LABEL[x.name]} · <span style={{ color: it.color }}>{it.label}</span> channel · {last.time} candle
-              </span>
-              {!x.tradable ? (
-                <p className="small" style={{ margin: "8px 0 0" }}>
-                  Skip: outside 09:30–14:30, the stop is more than 100 points away, or there&apos;s no room to the target.
-                </p>
-              ) : plan ? (
-                <PlanBlock plan={plan} s={settings} vix={vix} entry={x.entry} stop={x.stop} target={x.target} record={r} />
-              ) : (
-                <p className="small">Enter the live premium to size this trade.</p>
-              )}
-            </div>
-          );
-        })
-      ) : (
-        <>
-          <p style={{ margin: "4px 0 8px" }}>
-            <strong>No call to buy right now — wait.</strong> A call is only suggested when a 15-minute candle closes with a middle-line break up or a
-            bottom rejection.
-          </p>
-          {watch.length > 0 && (
-            <>
-              <div className="muted small">Watch for, on the next 15-minute close:</div>
-              <ul className="small" style={{ margin: "4px 0 0", paddingLeft: 18 }}>
-                {watch.map(({ it, t }) => (
-                  <li key={it.key + t.name} style={{ marginBottom: 4 }}>
-                    <span style={{ color: it.color }}>━</span> <strong>{it.label}</strong> · {SETUP_LABEL[t.name]}: {t.text}
-                  </li>
-                ))}
-              </ul>
-              {preview && (
-                <div className="muted small" style={{ marginTop: 6 }}>
-                  If one triggers now it would be the {preview.strike} CE expiring {fmtDate(preview.expiry)}, about ₹{preview.premium.toFixed(0)}
-                  {preview.livePremium ? "" : ` (estimated from India VIX ${vix?.toFixed(1)})`}, so up to {Math.min(s.maxLots, Math.floor(s.capital / (preview.premium * s.lotSize)))}{" "}
-                  lots on {rs(s.capital)}.
-                </div>
-              )}
-            </>
-          )}
-        </>
+/** The live recommendation, drawn over the chart. */
+export function PlanPanel({
+  today,
+  dayLabel,
+  nextSession,
+  ltp,
+  forming,
+  labelOf,
+  watch,
+  preview,
+  onHide,
+}: {
+  today: DayPlan | null;
+  dayLabel: string;
+  /** The session is over: the advice is for the next one. */
+  nextSession: boolean;
+  ltp: number;
+  forming: string | null;
+  labelOf: (key: string) => string;
+  watch: { channel: string; text: string }[];
+  preview: string | null;
+  onHide: () => void;
+}) {
+  const open = today?.open ?? null;
+  const closed = today?.trades.filter((t) => t.result) ?? [];
+  const net = closed.reduce((a, t) => a + (t.rupees ?? 0), 0);
+  return (
+    <div style={box}>
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+        {open ? <Open t={open} ltp={ltp} labelOf={labelOf} /> : today?.blocked ? <Blocked text={today.blocked} /> : <Wait watch={watch} preview={preview} labelOf={labelOf} next={nextSession} />}
+        <button onClick={onHide} aria-label="Hide trade panel" style={{ alignSelf: "flex-start", background: "none", border: 0, color: "var(--text-2)", cursor: "pointer", fontSize: 14, lineHeight: 1 }}>
+          ×
+        </button>
+      </div>
+      {closed.length > 0 && (
+        <div className="muted" style={{ marginTop: 4 }}>
+          {dayLabel}: {closed.length} trade{closed.length > 1 ? "s" : ""} ·{" "}
+          <span className={net > 0 ? "pos" : net < 0 ? "neg" : ""}>
+            ≈ {signedRs(net)}
+          </span>
+        </div>
       )}
-
-      <div className="muted small" style={{ marginTop: 10 }}>
-        This is the channel rules turned into a call trade, not advice. These setups have no proven edge: over the last 60 sessions most were
-        close to break-even in index points, and a bought call also loses to time decay, spreads and charges. Premiums are estimates — check the
-        live price in Kite. Exit by 15:15; don&apos;t carry it overnight.
+      <div className="muted" style={{ marginTop: 4, fontSize: 11 }}>
+        {forming ? `Live · candle ${forming} forming · ` : ""}rules, not advice · premiums estimated
       </div>
     </div>
   );
 }
 
-function PlanBlock({
-  plan,
-  s,
-  vix,
-  entry,
-  stop,
-  target,
-  record,
-}: {
-  plan: CallPlan;
-  s: TraderSettings;
-  vix: number | null;
-  entry: number;
-  stop: number;
-  target: number;
-  record?: SetupRecord;
-}) {
-  if (plan.lots === 0) {
-    return (
-      <p className="small" style={{ margin: "8px 0 0" }}>
-        Skip: even 1 lot of the {plan.strike} CE (≈ {rs(plan.premium * s.lotSize)}) doesn&apos;t fit — it costs more than {rs(s.capital)} or risks more
-        than {rs(s.dailyLoss)} at the stop.
-      </p>
-    );
-  }
-  const why =
-    plan.limitedBy === "max lots"
-      ? ""
-      : plan.limitedBy === "capital"
-        ? ` (capital allows ${plan.lots})`
-        : ` (${s.maxLots} lots would risk about ${rs((plan.risk / plan.lots) * s.maxLots)} at the stop, over your ${rs(s.dailyLoss)} limit)`;
+function Open({ t, ltp, labelOf }: { t: PlannedTrade; ltp: number; labelOf: (k: string) => string }) {
+  const p = t.plan!;
+  const now = (ltp - t.entry) * p.delta * (p.cost / p.premium);
   return (
-    <div style={{ marginTop: 8 }}>
-      <div style={{ fontSize: 16, fontWeight: 600 }}>
-        Buy {plan.lots} lot{plan.lots > 1 ? "s" : ""} · NIFTY {fmtDate(plan.expiry)} {plan.strike} CE
+    <div>
+      <div style={{ fontWeight: 700, color: "var(--profit)", fontSize: 13 }}>
+        ▲ BUY {p.lots} × NIFTY {p.strike} CE · {shortDate(p.expiry)}
       </div>
-      <div className="muted small">
-        {plan.lots < s.maxLots ? `${plan.lots} of your ${s.maxLots} lots${why}. ` : ""}Premium ≈ ₹{plan.premium.toFixed(1)}
-        {plan.livePremium ? " (your live price)" : ` (estimated from India VIX ${vix?.toFixed(1)}; check Kite)`} · cost {rs(plan.cost)}
+      <div>
+        {SETUP_LABEL[t.name]} · {labelOf(t.channel)} · entry ≈ {pts(t.entry)}
       </div>
-      <dl className="kv" style={{ marginTop: 8 }}>
-        <dt>Entry</dt>
-        <dd>Nifty ≈ {pts(entry)}</dd>
-        <dt>Exit — stop</dt>
-        <dd>
-          Nifty {pts(stop)} (premium ≈ ₹{plan.premiumStop.toFixed(0)}) · <span className="neg">−{rs(plan.risk)}</span>
-        </dd>
-        <dt>Exit — target</dt>
-        <dd>
-          Nifty {pts(target)} (premium ≈ ₹{plan.premiumTarget.toFixed(0)}) · <span className="pos">+{rs(plan.reward)}</span>
-        </dd>
-        <dt>Otherwise</dt>
-        <dd>Exit at the 15:15 candle</dd>
-      </dl>
-      {record && record.trades > 0 && (
-        <div className="muted small" style={{ marginTop: 6 }}>
-          This setup in this channel, last 60 sessions: {record.trades} trades, {Math.round((record.wins / record.trades) * 100)}% gained, average{" "}
-          {record.avg >= 0 ? "+" : "−"}
-          {Math.abs(record.avg).toFixed(0)} index points ≈ {record.avg >= 0 ? "+" : "−"}
-          {rs(Math.abs(record.avg) * plan.delta * s.lotSize * plan.lots)} at this size, before decay and charges.
+      <div>
+        <span className="neg">SL {pts(t.stop)}</span> · <span className="pos">Target {pts(t.target)}</span> · else exit 15:15
+      </div>
+      <div className="muted">
+        Premium ≈ ₹{p.premium.toFixed(0)} → SL ₹{p.premiumStop.toFixed(0)} / T ₹{p.premiumTarget.toFixed(0)} · risk {rs(p.risk)}
+      </div>
+      <div>
+        Now {pts(ltp)} ·{" "}
+        <strong className={now > 0 ? "pos" : now < 0 ? "neg" : ""}>
+          ≈ {signedRs(now)}
+        </strong>
+      </div>
+    </div>
+  );
+}
+
+function Blocked({ text }: { text: string }) {
+  return (
+    <div>
+      <div style={{ fontWeight: 700, color: "var(--loss)", fontSize: 13 }}>■ NO NEW TRADES TODAY</div>
+      <div>{text}.</div>
+    </div>
+  );
+}
+
+function Wait({ watch, preview, labelOf, next }: { watch: { channel: string; text: string }[]; preview: string | null; labelOf: (k: string) => string; next: boolean }) {
+  return (
+    <div>
+      <div style={{ fontWeight: 700, fontSize: 13 }}>{next ? "◆ Market closed — next session, wait for:" : "◆ WAIT — no call to buy now"}</div>
+      {watch.slice(0, 3).map((w) => (
+        <div key={w.channel + w.text}>
+          <strong>{labelOf(w.channel)}:</strong> {w.text}
         </div>
-      )}
+      ))}
+      {preview && <div className="muted">{preview}</div>}
     </div>
   );
 }
