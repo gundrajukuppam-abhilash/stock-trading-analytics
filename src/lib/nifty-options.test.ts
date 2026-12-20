@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { callPrice, DEFAULT_SETTINGS, nextExpiry, planCall, yearsTo } from "./nifty-options";
+import { callPrice, putPrice, DEFAULT_SETTINGS, nextExpiry, planCall, yearsTo } from "./nifty-options";
 
 describe("call pricing", () => {
   it("at the money is about 0.4 × spot × σ√T, with delta a little over 0.5", () => {
@@ -62,5 +62,24 @@ describe("sizing", () => {
     expect(p.premium).toBeGreaterThan(100);
     expect(p.premium).toBeLessThan(220);
     expect(planCall(DEFAULT_SETTINGS, 25808, "2026-12-18", "15:15", null, 30, 60)).toBeNull();
+  });
+});
+
+describe("puts", () => {
+  it("prices an ATM put by put-call parity, with |delta| under 0.5", () => {
+    const T = 5 / 365;
+    const c = callPrice(25800, 25800, T, 0.13);
+    const p = putPrice(25800, 25800, T, 0.13);
+    expect(p.price).toBeGreaterThan(0);
+    expect(p.price).toBeLessThan(c.price);
+    expect(p.delta).toBeCloseTo(1 - c.delta, 6);
+    expect(putPrice(25700, 25800, 0, 0.13)).toEqual({ price: 100, delta: 1 });
+  });
+  it("sizes a PE plan", () => {
+    const p = planCall({ ...DEFAULT_SETTINGS }, 25810, "2026-12-18", "10:00", 13, 30, 60, undefined, "PE")!;
+    expect(p.right).toBe("PE");
+    expect(p.strike).toBe(25800);
+    expect(p.premiumStop).toBeLessThan(p.premium);
+    expect(p.premiumTarget).toBeGreaterThan(p.premium);
   });
 });

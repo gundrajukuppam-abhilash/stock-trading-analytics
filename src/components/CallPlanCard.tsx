@@ -27,8 +27,8 @@ export const NIFTY_CTX: PanelCtx = { sym: "NIFTY", exit: "15:15", from: "09:30",
 
 /** Says why a call plan has no lots. */
 function noFit(p: CallPlan | null, sym: string): string | null {
-  if (!p) return `set ${sym}'s lot size (Edit limits) to size the call`;
-  if (p.lots === 0) return `1 lot of ${sym} ${p.strike} CE (premium ≈ ₹${p.premium.toFixed(p.premium < 100 ? 1 : 0)}) doesn't fit your capital or loss limit`;
+  if (!p) return `set ${sym}'s lot size (Edit limits) to size the trade`;
+  if (p.lots === 0) return `1 lot of ${sym} ${p.strike} ${p.right} (premium ≈ ₹${p.premium.toFixed(p.premium < 100 ? 1 : 0)}) doesn't fit your capital or loss limit`;
   return null;
 }
 const shortDate = (d: string) => fmtDate(d).replace(/ \d{2,4}$/, "");
@@ -73,7 +73,7 @@ export function TradeSettingsBar({
     <div style={{ marginBottom: 8 }}>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
         <span className="small muted">
-          Long calls only · {rs(s.capital)} · up to {s.maxLots} lots{s.lotSize > 0 ? ` of ${s.lotSize}` : " (lot size not set)"} · stop after {rs(s.dailyLoss)} loss or 2 trades
+          Buy CE or PE only · {rs(s.capital)} · up to {s.maxLots} lots{s.lotSize > 0 ? ` of ${s.lotSize}` : " (lot size not set)"} · stop after {rs(s.dailyLoss)} loss or 2 trades
         </span>
         <button className="btn btn-sm" onClick={() => setEditing(!editing)}>
           {editing ? "Done" : "Edit limits"}
@@ -129,7 +129,7 @@ const box: React.CSSProperties = {
 
 /** Entry / SL / Target as a tight grid: label, index level, call premium — numbers lined up. */
 function Levels({ entryLabel, entry, stop, target, plan }: { entryLabel: string; entry: number; stop: number; target: number; plan: CallPlan | null }) {
-  const ce = (v: number | undefined) => (v === undefined ? "" : `CE ₹${v.toFixed(0)}`);
+  const ce = (v: number | undefined) => (v === undefined ? "" : `${plan?.right ?? "CE"} ₹${v.toFixed(0)}`);
   const rows: [string, number, string, string][] = [
     [entryLabel, entry, ce(plan?.premium), ""],
     ["SL", stop, ce(plan?.premiumStop), "neg"],
@@ -148,8 +148,13 @@ function Levels({ entryLabel, entry, stop, target, plan }: { entryLabel: string;
   );
 }
 
-const callTitle = (p: CallPlan | null, sym: string) =>
-  p && p.lots > 0 ? `▲ BUY ${p.lots} × ${sym} ${p.strike} CE · ${shortDate(p.expiry)}` : `▲ BUY ${sym} CE`;
+type Side = "up" | "down";
+const rightOf = (side: Side) => (side === "up" ? "CE" : "PE");
+const callTitle = (p: CallPlan | null, sym: string, side: Side) =>
+  `${side === "up" ? "▲" : "▼"} BUY ${p && p.lots > 0 ? `${p.lots} × ${sym} ${p.strike} ${p.right} · ${shortDate(p.expiry)}` : `${sym} ${rightOf(side)}`}`;
+const sideColor = (side: Side) => (side === "up" ? "var(--profit)" : "var(--loss)");
+/** Entry wording: a CE triggers on a close above the level, a PE on a close below it. */
+const buyAt = (side: Side) => (side === "up" ? "Buy above" : "Buy below");
 
 const HideBtn = ({ onHide }: { onHide: () => void }) => (
   <button onClick={onHide} aria-label="Hide trade panel" style={{ alignSelf: "flex-start", background: "none", border: 0, color: "var(--text-2)", cursor: "pointer", fontSize: 14, lineHeight: 1 }}>
@@ -205,10 +210,10 @@ export function PlanPanel({
 
 function Open({ t, ltp, ctx }: { t: PlannedTrade; ltp: number; ctx: PanelCtx }) {
   const p = t.plan!;
-  const now = (ltp - t.entry) * p.delta * (p.cost / p.premium);
+  const now = (ltp - t.entry) * (t.side === "up" ? 1 : -1) * p.delta * (p.cost / p.premium);
   return (
     <div>
-      <div style={{ fontWeight: 700, color: "var(--profit)", fontSize: 13 }}>{callTitle(p, ctx.sym)}</div>
+      <div style={{ fontWeight: 700, color: sideColor(t.side), fontSize: 13 }}>{callTitle(p, ctx.sym, t.side)}</div>
       <Levels entryLabel="Bought" entry={t.entry} stop={t.stop} target={t.target} plan={p} />
       <div className="levels-row" style={{ marginTop: 2 }}>
         <span>Now</span>
@@ -224,9 +229,10 @@ function Blocked() {
   return <div style={{ fontWeight: 700, color: "var(--loss)", fontSize: 13 }}>■ No new trades today</div>;
 }
 
-/** The next likely long trade from the current price, if it triggers. */
+/** The next likely trade (CE or PE) from the current price, if it triggers. */
 export interface NextTrade {
   label: string;
+  side: Side;
   setup: string;
   entry: number;
   stop: number;
@@ -239,9 +245,9 @@ function Wait({ next, trade, sym }: { next: boolean; trade?: NextTrade | null; s
   return (
     <div>
       <div style={{ fontWeight: 700, fontSize: 13 }}>
-        ◆ {next ? "Next session" : "Wait"} · {callTitle(trade.plan, sym).replace("▲ ", "")}
+        ◆ {next ? "Next session" : "Wait"} · {callTitle(trade.plan, sym, trade.side).slice(2)}
       </div>
-      <Levels entryLabel="Buy above" entry={trade.entry} stop={trade.stop} target={trade.target} plan={trade.plan} />
+      <Levels entryLabel={buyAt(trade.side)} entry={trade.entry} stop={trade.stop} target={trade.target} plan={trade.plan} />
       {noFit(trade.plan, sym) && <div className="muted">{noFit(trade.plan, sym)}</div>}
     </div>
   );
@@ -292,8 +298,8 @@ export function ScenarioPanel({
       </div>
       {t ? (
         <div>
-          <div style={{ fontWeight: 700, color: "var(--profit)", fontSize: 13 }}>{callTitle(t.plan, ctx.sym)}</div>
-          <Levels entryLabel="Buy above" entry={t.entry} stop={t.stop} target={t.target} plan={t.plan} />
+          <div style={{ fontWeight: 700, color: sideColor(t.side), fontSize: 13 }}>{callTitle(t.plan, ctx.sym, t.side)}</div>
+          <Levels entryLabel={buyAt(t.side)} entry={t.entry} stop={t.stop} target={t.target} plan={t.plan} />
           {noFit(t.plan, ctx.sym) && <div className="muted">{noFit(t.plan, ctx.sym)}</div>}
         </div>
       ) : (

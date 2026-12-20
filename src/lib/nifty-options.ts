@@ -53,6 +53,16 @@ function normCdf(x: number): number {
   return x >= 0 ? (1 + y) / 2 : (1 - y) / 2;
 }
 
+/** Which option is bought: a call (CE) on a bullish setup, a put (PE) on a bearish one. */
+export type OptionRight = "CE" | "PE";
+
+/** Black–Scholes put price and |delta| (from put–call parity). */
+export function putPrice(spot: number, strike: number, years: number, vol: number): { price: number; delta: number } {
+  if (years <= 0 || vol <= 0) return { price: Math.max(0, strike - spot), delta: spot < strike ? 1 : 0 };
+  const c = callPrice(spot, strike, years, vol);
+  return { price: c.price - spot + strike * Math.exp(-RATE * years), delta: 1 - c.delta };
+}
+
 /** Black–Scholes call price and delta. `years` is time to expiry, `vol` annualised (0.13 for VIX 13). */
 export function callPrice(spot: number, strike: number, years: number, vol: number): { price: number; delta: number } {
   if (years <= 0 || vol <= 0) return { price: Math.max(0, spot - strike), delta: spot > strike ? 1 : 0 };
@@ -83,6 +93,8 @@ export function yearsTo(expiry: string, day: string, time: string): number {
 }
 
 export interface CallPlan {
+  /** CE for a bullish setup, PE for a bearish one. */
+  right: OptionRight;
   strike: number;
   expiry: string;
   premium: number;
@@ -102,8 +114,9 @@ export interface CallPlan {
 }
 
 /**
- * Turns an index-level long setup (entry, stop, target) into an at-the-money call plan. Premium moves
- * are approximated with delta, which ignores gamma and time decay — fine for an intraday hold, not beyond.
+ * Turns an index-level setup (entry, stop, target) into an at-the-money option plan: a call (CE) for a
+ * bullish setup, a put (PE) for a bearish one. Risk and reward are index points, positive either way.
+ * Premium moves are approximated with |delta|, which ignores gamma and time decay — fine for an intraday hold, not beyond.
  */
 export function planCall(
   s: TraderSettings,
@@ -114,11 +127,12 @@ export function planCall(
   indexRisk: number,
   indexReward: number,
   opt: OptionSpec = NIFTY_OPTIONS,
+  right: OptionRight = "CE",
 ): CallPlan | null {
   if (!(s.lotSize > 0)) return null;
   const strike = Math.round(Math.round(spot / opt.strikeStep) * opt.strikeStep * 100) / 100;
   const expiry = opt.monthly ? monthlyExpiry(day) : nextExpiry(day);
-  const est = vix ? callPrice(spot, strike, yearsTo(expiry, day, time), vix / 100) : null;
+  const est = vix ? (right === "PE" ? putPrice : callPrice)(spot, strike, yearsTo(expiry, day, time), vix / 100) : null;
   const premium = s.premiumOverride && s.premiumOverride > 0 ? s.premiumOverride : est?.price;
   if (!premium) return null;
   const delta = est?.delta ?? 0.5;
@@ -129,6 +143,7 @@ export function planCall(
   const lots = Math.max(0, Math.min(s.maxLots, byCapital, byLoss));
   const limitedBy = lots === 0 ? "none affordable" : lots === s.maxLots ? "max lots" : lots === byCapital ? "capital" : "daily loss";
   return {
+    right,
     strike,
     expiry,
     premium,

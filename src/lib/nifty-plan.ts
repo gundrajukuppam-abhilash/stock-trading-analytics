@@ -1,12 +1,15 @@
 /**
- * Replays a session candle by candle the way the trade card would have run it live: one long-call trade at
- * a time, taken at the close of a candle that completes a long setup on any channel, held to its stop,
+ * Replays a session candle by candle the way the trade card would have run it live: one option buy at a
+ * time (CE on a bullish setup, PE on a bearish one), taken at the close of a candle that completes a setup on any channel, held to its stop,
  * target or the 15:15 candle, with at most 2 trades and a daily loss limit.
  */
 import { type Bar15, type ChannelFinder, type Frame, NIFTY_15M, readSignals, type SetupName } from "./nifty-channels";
 import { type CallPlan, NIFTY_OPTIONS, type OptionSpec, planCall, type TraderSettings } from "./nifty-options";
 
 export const LONG_SETUPS: SetupName[] = ["MIDDLE BREAK UP", "BOTTOM REJECTION"];
+/** Bearish setups, traded by buying a put. */
+export const PUT_SETUPS: SetupName[] = ["MIDDLE BREAK DOWN", "TOP REJECTION"];
+export const PLAN_SETUPS: SetupName[] = [...LONG_SETUPS, ...PUT_SETUPS];
 export const MAX_TRADES = 2;
 
 export interface ChannelSource {
@@ -18,6 +21,8 @@ export interface ChannelSource {
 export interface PlannedTrade {
   channel: string;
   name: SetupName;
+  /** up: bought a CE; down: bought a PE. */
+  side: "up" | "down";
   entryIndex: number;
   entry: number;
   stop: number;
@@ -65,7 +70,7 @@ export function playDay(
     t.exitIndex = j;
     t.exitPrice = price;
     t.result = result;
-    t.points = price - t.entry;
+    t.points = (price - t.entry) * (t.side === "up" ? 1 : -1);
     t.rupees = rupeesFor(t, t.points, s.lotSize);
   };
   /** Net rupees lost on closed trades today (negative when ahead). */
@@ -75,8 +80,9 @@ export function playDay(
     const b = bars[i];
     if (open && i > open.entryIndex) {
       // A gap through a level fills at the open, not at the level.
-      if (b.low <= open.stop) settle(open, i, Math.min(open.stop, b.open), "stop");
-      else if (b.high >= open.target) settle(open, i, Math.max(open.target, b.open), "target");
+      const up = open.side === "up";
+      if (up ? b.low <= open.stop : b.high >= open.stop) settle(open, i, up ? Math.min(open.stop, b.open) : Math.max(open.stop, b.open), "stop");
+      else if (up ? b.high >= open.target : b.low <= open.target) settle(open, i, up ? Math.max(open.target, b.open) : Math.min(open.target, b.open), "target");
       else if (b.time === f.last) settle(open, i, b.close, "day end");
       if (open.result) open = null;
     }
@@ -84,11 +90,11 @@ export function playDay(
     for (const src of sources) {
       const ch = src.find(bars, i + 1);
       if (!ch) continue;
-      const sig = readSignals(bars, i, ch, f).find((x) => x.tradable && LONG_SETUPS.includes(x.name));
+      const sig = readSignals(bars, i, ch, f).find((x) => x.tradable && PLAN_SETUPS.includes(x.name));
       if (!sig) continue;
-      const plan = planCall(s, sig.entry, b.day, b.time, vix, sig.risk, sig.reward, opt);
+      const plan = planCall(s, sig.entry, b.day, b.time, vix, sig.risk, sig.reward, opt, sig.side === "up" ? "CE" : "PE");
       if (!plan || plan.lots === 0) continue;
-      open = { channel: src.key, name: sig.name, entryIndex: i, entry: sig.entry, stop: sig.stop, target: sig.target, plan };
+      open = { channel: src.key, name: sig.name, side: sig.side, entryIndex: i, entry: sig.entry, stop: sig.stop, target: sig.target, plan };
       trades.push(open);
       break;
     }
