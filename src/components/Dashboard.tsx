@@ -8,6 +8,7 @@ import { mergeTrades, parseConsoleTradebook } from "@/lib/tradebook";
 import type { Trade } from "@/lib/types";
 import AccountTab from "./AccountTab";
 import AlgoTab from "./AlgoTab";
+import SignalsTab from "./SignalsTab";
 import AnalysisTab from "./AnalysisTab";
 import TradesTab from "./TradesTab";
 import Upload from "./Upload";
@@ -21,12 +22,15 @@ export interface Overview {
   trades: KiteTrade[];
 }
 
-type Tab = "analysis" | "account" | "trades" | "algo";
+type Tab = "analysis" | "account" | "trades" | "signals" | "algo";
 
 const storageKey = (userId: string) => `tradelens:trades:${userId}`;
 
 export default function Dashboard({ demo, userId, userName }: { demo: boolean; userId: string; userName: string }) {
   const [tab, setTab] = useState<Tab>("analysis");
+  // Mounted on first visit (that starts the scan), then kept so results survive tab switches.
+  const [signalsSeen, setSignalsSeen] = useState(false);
+  if (tab === "signals" && !signalsSeen) setSignalsSeen(true);
   const [overview, setOverview] = useState<Overview | null>(demo ? (demoOverview as Overview) : null);
   const [overviewError, setOverviewError] = useState<string | null>(null);
   const [uploaded, setUploaded] = useState<Trade[]>([]);
@@ -126,6 +130,7 @@ export default function Dashboard({ demo, userId, userName }: { demo: boolean; u
               ["analysis", "P&L analysis"],
               ["account", "Account & positions"],
               ["trades", "Trade log"],
+              ["signals", "Signals"],
               ["algo", "Algo trading"],
             ] as [Tab, string][]
           ).map(([key, label]) => (
@@ -160,6 +165,11 @@ export default function Dashboard({ demo, userId, userName }: { demo: boolean; u
             <div className="empty">Loading your account from Zerodha…</div>
           ))}
         {tab === "trades" && <TradesTab trades={allTrades} />}
+        {signalsSeen && (
+          <div hidden={tab !== "signals"}>
+            <SignalsTab demo={demo} />
+          </div>
+        )}
         {/* Kept mounted so a running paper-trading session survives tab switches. */}
         <div hidden={tab !== "algo"}>
           <AlgoTab demo={demo} />

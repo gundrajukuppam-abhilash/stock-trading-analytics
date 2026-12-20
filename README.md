@@ -15,6 +15,7 @@ book, P&L, charges and habits.
 | **P&L analysis** | Every fill matched FIFO into round trips → net P&L after estimated charges, win rate, profit factor, expectancy, equity curve, drawdown, streaks, P&L by month / weekday / symbol / instrument / holding period / intraday vs positional / long vs short, and an indicative tax-head split. |
 | **Insights** | Plain-language callouts: break-even win rate vs actual, holding losers longer than winners, charges eating profits, overtrading on busy days, loss concentration in a few symbols, best/worst weekday. |
 | **Trade log** | Every round trip with entry/exit, holding time, gross, charges and net. CSV export. |
+| **Signals** | Scans the NIFTY 50 index and all 50 constituents with the same price-action rules as the algo tab: weekly/daily bias, PDH/PDL, and the latest 15-minute breakout / inside-bar signal with entry, stop and target. Tap any stock for a zoomable candlestick chart with buy/sell markers. Re-scans every 15 minutes while the market is open. |
 | **Algo trading** | Multi-timeframe price-action strategy (weekly bias → daily PDH/PDL → 15-minute entry) with a **backtest** on Kite historical data and **paper trading** on live prices. Simulation only — never places orders. |
 
 ### Algo trading (simulation only)
@@ -32,6 +33,13 @@ run the same deterministic simulator, so a paper trade always matches what the b
 - **Paper trading** re-checks live prices every minute *while the browser tab is open* and logs the orders the strategy would place. In demo mode it replays the last three sessions of synthetic data.
 - Needs **market-data and historical-data access** on your Kite Connect app.
 - **Why no live orders:** Zerodha requires order API calls to come from a static IP registered on the Kite app, which Vercel doesn't provide, and SEBI's retail algo rules may require broker/exchange approval. Live execution would need a separate always-on server with a static IP.
+
+### Signals scanner
+
+- Universe: `src/lib/nifty50.ts` (index + constituents from niftyindices.com). NSE rebalances the NIFTY 50 in March and September; update the list then.
+- `/api/kite/scan` loads ~200 days of daily and ~10 sessions of 15-minute candles for up to 8 symbols per call, with one LTP call per batch and historical requests spaced to stay under Kite's ~3/second limit. A full scan of 51 symbols takes about 40 seconds.
+- `src/lib/signals.ts` runs the strategy simulator on that data. While the market is open, setups and levels refer to today; after the close, to the next session.
+- All charts zoom: pinch / spread with two fingers on phones, drag sideways to pan, Ctrl/⌘ + scroll or trackpad pinch on desktop, +/− buttons, double-tap or Reset to see everything.
 
 ### Why there's a tradebook upload
 

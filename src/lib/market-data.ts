@@ -70,3 +70,33 @@ export async function loadSeries(symbol: string, from: string, to: string, demo:
   const [daily, m15] = await Promise.all([fetchCandles(symbol, "day", ctxFrom, to), fetchCandles(symbol, "15minute", from, to)]);
   return { daily: daily.candles, m15: m15.candles, lastPrice: m15.lastPrice };
 }
+
+export interface ScanSeries {
+  symbol: string;
+  daily: Candle[];
+  m15: Candle[];
+  lastPrice: number;
+}
+
+/** Daily (~200 days) + 15-minute (~10 sessions) candles for a batch of scan-universe symbols. */
+export async function loadScanBatch(symbols: string[], demo: boolean): Promise<{ series: ScanSeries[]; errors: { symbol: string; error: string }[] }> {
+  if (demo) {
+    const series = symbols.map((symbol) => {
+      let all = syntheticM15(symbol, 150);
+      if (symbol === "NSE:NIFTY 50") {
+        // Put the synthetic index at a NIFTY-like level.
+        const k = 24000 / all[all.length - 1].close;
+        const px = (n: number) => Math.round(n * k * 20) / 20;
+        all = all.map((c) => ({ ...c, open: px(c.open), high: px(c.high), low: px(c.low), close: px(c.close), volume: 0 }));
+      }
+      const days = [...new Set(all.map((c) => c.time.slice(0, 10)))];
+      const cutoff = days[Math.max(0, days.length - 10)];
+      return { symbol, daily: toDaily(all), m15: all.filter((c) => c.time.slice(0, 10) >= cutoff), lastPrice: all[all.length - 1].close };
+    });
+    return { series, errors: [] };
+  }
+  const res = await fetch(`/api/kite/scan?${new URLSearchParams({ symbols: symbols.join(",") })}`, { cache: "no-store" });
+  const json = await res.json();
+  if (!res.ok) throw new Error(json.error ?? "Could not load price data");
+  return json;
+}
