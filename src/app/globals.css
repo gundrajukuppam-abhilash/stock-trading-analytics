@@ -173,3 +173,18 @@ fieldset:disabled { opacity: 0.6; }
   color: var(--text); font-size: 13px; font-weight: 400; line-height: 1.45; text-align: left; white-space: normal; font-style: normal;
 }
 @media (max-width: 600px) { .info-pop { position: fixed; left: 5vw; right: 5vw; top: auto; bottom: 16px; width: auto; } }
+
+/* ---- chart zoom ---- */
+.zoom-frame { position: relative; }
+.zoom-controls { position: absolute; top: 0; right: 8px; z-index: 2; display: flex; gap: 4px; }
+.zoom-btn {
+  min-width: 30px; height: 30px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--text); font: inherit; font-size: 16px; line-height: 1; cursor: pointer;
+}
+.zoom-btn:hover:not(:disabled) { background: var(--surface-2); }
+.zoom-btn:disabled { opacity: 0.4; cursor: default; }
+.zoom-reset { font-size: 12px; }
+/* Let the browser scroll the page vertically; we handle pinch and horizontal pan. */
+.zoom-surface { touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.zoom-surface.is-zoomed { cursor: grab; }
+.zoom-surface.is-zoomed:active { cursor: grabbing; }
