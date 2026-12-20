@@ -559,7 +559,7 @@ export default function NiftyChannels() {
             Buy / SL / Target lines
             <Info label="About the Buy, SL and Target lines">
               <strong>Buy</strong> is where a setup triggers (a candle close). <strong>SL</strong> (stop loss) is where the trade is wrong — exit
-              there, no exceptions. <strong>Target</strong> is the next channel line, or 2× the risk if that is nearer. &quot;If hit&quot; lines are the next likely trade from the current
+              there, no exceptions. <strong>Target</strong> is the next line of the same channel. &quot;If hit&quot; lines are the next likely trade from the current
               price; they only count once a candle closes through the Buy level.
               {opt && " The ₹ figures are the option premium at each level: from Kite's live prices when you're logged in to Zerodha, otherwise estimated from India VIX."}
             </Info>

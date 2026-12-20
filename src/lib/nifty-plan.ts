@@ -12,8 +12,8 @@ export const LONG_SETUPS: SetupName[] = ["MIDDLE BREAK UP", "BOTTOM REJECTION"];
 export const PUT_SETUPS: SetupName[] = ["MIDDLE BREAK DOWN", "TOP REJECTION"];
 export const PLAN_SETUPS: SetupName[] = [...LONG_SETUPS, ...PUT_SETUPS];
 export const MAX_TRADES = 2;
-/** Targets stop at this many times the risk (or the channel line, if nearer): a reachable intraday move. */
-export const MAX_TARGET_R = 2;
+/** Optional cap on targets in multiples of risk. Infinity: the target is the setup's own channel line. */
+export const MAX_TARGET_R = Infinity;
 /** Reward must be at least this many times the risk for a trade to be taken. */
 export const MIN_REWARD_RISK = 1.5;
 
@@ -129,7 +129,7 @@ export function playDay(
     for (const src of sources) {
       const ch = src.find(bars, i + 1);
       if (!ch) continue;
-      const sig = readSignals(bars, i, ch, f).find((x) => x.tradable && PLAN_SETUPS.includes(x.name) && (!side || x.side === side) && x.reward >= MIN_REWARD_RISK * x.risk);
+      const sig = readSignals(bars, i, ch, f).find((x) => x.tradable && PLAN_SETUPS.includes(x.name) && (!side || x.side === side));
       if (!sig) continue;
       const { target, reward } = capTarget(sig.side, sig.entry, sig.risk, sig.reward);
       const plan = planCall(s, sig.entry, b.day, b.time, vix, sig.risk, reward, opt, sig.side === "up" ? "CE" : "PE");
