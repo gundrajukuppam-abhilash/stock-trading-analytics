@@ -47,7 +47,7 @@ describe("tomorrow's plan", () => {
     const down = by("down").best!;
     expect(down.setup).toBe("MIDDLE BREAK UP"); // 100 points below the middle; the bottom is 285 away
     expect(down.distance).toBeCloseTo(100, 6);
-    expect(down.target).toBe(25400);
+    expect(down.target).toBeCloseTo(down.entry + 2 * down.risk, 6); // capped at 2R, short of the top (25,400)
     expect(down.reward).toBeGreaterThanOrEqual(1.5 * down.risk);
     expect(down.plan!.lots).toBeGreaterThan(0);
   });
@@ -64,7 +64,7 @@ describe("tomorrow's plan", () => {
     const up = nearTop.scenarios.find((s) => s.kind === "up")!.best!;
     expect(up.side).toBe("down");
     expect(up.setup).toBe("TOP REJECTION");
-    expect(up.target).toBe(25000);
+    expect(up.target).toBeCloseTo(up.entry - 2 * up.risk, 6); // capped at 2R
     expect(up.stop).toBeGreaterThan(up.entry);
     expect(up.plan!.right).toBe("PE");
   });

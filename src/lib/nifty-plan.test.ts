@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Bar15, Channel } from "./nifty-channels";
 import { DEFAULT_SETTINGS } from "./nifty-options";
-import { playDay, playSessions } from "./nifty-plan";
+import { playDay, playSessions, trendSide } from "./nifty-plan";
 
 // Flat channel: bottom 1000, middle 1100, top 1200.
 const flat: Channel = { kind: "yours", i0: 0, m: 0, at: 0, low: 1000, up: 1200 };
@@ -27,7 +27,7 @@ describe("day replay", () => {
     const bars = day("2026-12-01", { 3: BREAK, 4: [1115, 1118, 1112, 1116], 5: [1116, 1205, 1110, 1190], 6: [1190, 1192, 1185, 1188] });
     for (let k = 7; k < 25; k++) bars[k] = { ...bars[k], open: 1188, high: 1190, low: 1186, close: 1188 };
     const d = playDay(bars, "2026-12-01", bars.length - 1, sources, s, null);
-    expect(d.trades[0]).toMatchObject({ side: "up", entryIndex: 3, entry: 1115, result: "target", exitIndex: 5, exitPrice: 1200 });
+    expect(d.trades[0]).toMatchObject({ side: "up", entryIndex: 3, entry: 1115, result: "target", exitIndex: 5, exitPrice: 1173 }); // 2R: risk 29
     expect(d.trades[0].plan!.right).toBe("CE");
     // The red candle under the top after it is a top rejection: a PE.
     expect(d.trades[1]).toMatchObject({ side: "down", name: "TOP REJECTION", entryIndex: 6 });
@@ -41,7 +41,7 @@ describe("day replay", () => {
     const bars = day("2026-12-01", { 2: [1110, 1112, 1108, 1110], 3: [1108, 1109, 1080, 1085], 4: [1085, 1088, 1060, 1062], 5: [1062, 1064, 995, 1005] });
     for (let k = 6; k < 25; k++) bars[k] = { ...bars[k], open: 1005, high: 1007, low: 1003, close: 1005 };
     const d = playDay(bars, "2026-12-01", bars.length - 1, sources, s, null);
-    expect(d.trades[0]).toMatchObject({ side: "down", name: "MIDDLE BREAK DOWN", entryIndex: 3, entry: 1085, result: "target", exitPrice: 1000, points: 85 });
+    expect(d.trades[0]).toMatchObject({ side: "down", name: "MIDDLE BREAK DOWN", entryIndex: 3, entry: 1085, result: "target", exitPrice: 1027, points: 58 }); // 2R, short of the bottom
     expect(d.trades[0].plan!.right).toBe("PE");
     expect(d.trades[0].rupees).toBeGreaterThan(0);
   });
@@ -84,5 +84,20 @@ describe("day replay", () => {
     const days = playSessions(bars, 0, bars.length - 1, sources, s, null);
     expect(days.map((d) => d.day)).toEqual(["2026-12-01", "2026-12-02"]);
     expect(days[1].trades[0].entryIndex).toBe(28);
+  });
+});
+
+describe("price-action side", () => {
+  const dayBars = (date: string, o: number, h: number, l: number, c: number): Bar15[] => [{ t: 0, day: date, time: "09:15", open: o, high: h, low: l, close: c }];
+  it("follows the daily break of structure: CE after a close above the prior high, PE after one below the low", () => {
+    const bars = [...dayBars("2026-12-01", 100, 110, 90, 105), ...dayBars("2026-12-02", 105, 120, 104, 118), ...dayBars("2026-12-03", 118, 119, 80, 85)];
+    const side = trendSide(bars);
+    expect(side("2026-12-03")).toBe("up");
+    expect(side("2026-12-04")).toBe("down");
+  });
+  it("takes only that side's setups", () => {
+    const bars = day("2026-12-01", { 3: BREAK }, 8);
+    expect(playDay(bars, "2026-12-01", bars.length - 1, sources, s, null, undefined, undefined, "down").trades).toHaveLength(0);
+    expect(playDay(bars, "2026-12-01", bars.length - 1, sources, s, null, undefined, undefined, "up").trades).toHaveLength(1);
   });
 });

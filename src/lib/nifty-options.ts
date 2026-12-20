@@ -73,10 +73,11 @@ export function callPrice(spot: number, strike: number, years: number, vol: numb
 }
 
 /**
- * Next weekly Nifty expiry (Tuesday, 15:30 IST) at least `minDays` calendar days away, so the trade isn't
- * on an expiry day. Exchange holidays can move an expiry a day earlier; that isn't known here.
+ * Nearest weekly Nifty expiry (Tuesday, 15:30 IST) at least `minDays` calendar days away: the current
+ * week's contract, except on expiry day itself. Exchange holidays can move an expiry a day earlier; that
+ * isn't known here.
  */
-export function nextExpiry(day: string, minDays = 2): string {
+export function nextExpiry(day: string, minDays = 1): string {
   const d = new Date(`${day}T00:00:00Z`);
   for (let k = 0; k < 14; k++) {
     const e = new Date(d.getTime() + k * 86400000);
@@ -85,11 +86,44 @@ export function nextExpiry(day: string, minDays = 2): string {
   return day;
 }
 
-/** Years from an IST day and HH:MM to expiry at 15:30 IST. */
+const SESSION_MIN = 375; // 09:15–15:30
+const minOf = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
+
+/**
+ * Trading time from an IST day and HH:MM to expiry at 15:30 IST, in years of 252 sessions. Weekends and the
+ * hours the market is shut don't count, since options barely decay then; calendar time overprices them.
+ */
 export function yearsTo(expiry: string, day: string, time: string): number {
-  const now = Date.parse(`${day}T${time}:00+05:30`);
-  const end = Date.parse(`${expiry}T15:30:00+05:30`);
-  return Math.max(0, end - now) / (365 * 86400000);
+  if (expiry < day) return 0;
+  const left = (d: string) => (new Date(`${d}T00:00:00Z`).getUTCDay() % 6 === 0 ? 0 : 1);
+  const today = left(day) * Math.min(SESSION_MIN, Math.max(0, 15 * 60 + 30 - minOf(time))) / SESSION_MIN;
+  let sessions = 0;
+  const d = new Date(`${day}T00:00:00Z`);
+  for (;;) {
+    d.setUTCDate(d.getUTCDate() + 1);
+    const iso = d.toISOString().slice(0, 10);
+    if (iso > expiry) break;
+    sessions += left(iso);
+  }
+  return (today + sessions) / 252;
+}
+
+/** Option price for either right. */
+export const optionPrice = (right: OptionRight, spot: number, strike: number, years: number, vol: number) =>
+  (right === "PE" ? putPrice : callPrice)(spot, strike, years, vol);
+
+/** The volatility that makes the model price match a market premium (bisection), or null if none does. */
+export function impliedVol(right: OptionRight, premium: number, spot: number, strike: number, years: number): number | null {
+  if (!(premium > 0) || years <= 0) return null;
+  let lo = 0.01;
+  let hi = 2;
+  if (optionPrice(right, spot, strike, years, hi).price < premium || optionPrice(right, spot, strike, years, lo).price > premium) return null;
+  for (let k = 0; k < 60; k++) {
+    const mid = (lo + hi) / 2;
+    if (optionPrice(right, spot, strike, years, mid).price < premium) lo = mid;
+    else hi = mid;
+  }
+  return (lo + hi) / 2;
 }
 
 export interface CallPlan {
@@ -132,12 +166,19 @@ export function planCall(
   if (!(s.lotSize > 0)) return null;
   const strike = Math.round(Math.round(spot / opt.strikeStep) * opt.strikeStep * 100) / 100;
   const expiry = opt.monthly ? monthlyExpiry(day) : nextExpiry(day);
-  const est = vix ? (right === "PE" ? putPrice : callPrice)(spot, strike, yearsTo(expiry, day, time), vix / 100) : null;
+  const years = yearsTo(expiry, day, time);
+  const est = vix ? optionPrice(right, spot, strike, years, vix / 100) : null;
   const premium = s.premiumOverride && s.premiumOverride > 0 ? s.premiumOverride : est?.price;
   if (!premium) return null;
   const delta = est?.delta ?? 0.5;
+  // Stop and target premiums: the model repriced at those index levels (gamma included), else delta.
+  const dir = right === "CE" ? 1 : -1;
+  const at = (move: number) =>
+    est && vix ? premium + optionPrice(right, spot + dir * move, strike, years, vix / 100).price - est.price : premium + delta * move;
+  const premiumStop = Math.max(0, at(-indexRisk));
+  const premiumTarget = at(indexReward);
   const perLot = premium * s.lotSize;
-  const lossPerLot = Math.min(premium, delta * indexRisk) * s.lotSize;
+  const lossPerLot = (premium - premiumStop) * s.lotSize;
   const byCapital = Math.floor(s.capital / perLot);
   const byLoss = lossPerLot > 0 ? Math.floor(s.dailyLoss / lossPerLot) : Infinity;
   const lots = Math.max(0, Math.min(s.maxLots, byCapital, byLoss));
@@ -152,9 +193,9 @@ export function planCall(
     lots,
     limitedBy,
     cost: perLot * lots,
-    premiumStop: Math.max(0, premium - delta * indexRisk),
-    premiumTarget: premium + delta * indexReward,
+    premiumStop,
+    premiumTarget,
     risk: lossPerLot * lots,
-    reward: delta * indexReward * s.lotSize * lots,
+    reward: (premiumTarget - premium) * s.lotSize * lots,
   };
 }

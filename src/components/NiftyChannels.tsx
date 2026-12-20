@@ -4,7 +4,6 @@ import { useEffect, useMemo, useState } from "react";
 import { fmtDate } from "@/lib/format";
 import {
   backtest,
-  BACKTEST_CANDLES,
   type Bar15,
   BROAD_CANDLES,
   candlesLeft,
@@ -22,11 +21,9 @@ import {
   lineAt,
   manualChannel,
   type ManualChannel,
-  MAX_RISK,
   NIFTY_15M,
   position,
   px,
-  readSignals,
   risingChannel,
   scaleFor,
   SETUP_LABEL,
@@ -35,9 +32,9 @@ import {
   SHORT_LOOKBACK,
   triggers,
 } from "@/lib/nifty-channels";
-import { type ChannelSource, PLAN_SETUPS, playSessions } from "@/lib/nifty-plan";
-import { NIFTY_OPTIONS, type OptionSpec, planCall, stockStrikeStep } from "@/lib/nifty-options";
-import { bestTrade, type GapKind, gapStats, type ScenarioTrade, tomorrowPlan } from "@/lib/nifty-scenarios";
+import { type ChannelSource, PLAN_SETUPS, playSessions, trendSide } from "@/lib/nifty-plan";
+import { impliedVol, monthlyExpiry, nextExpiry, NIFTY_OPTIONS, type OptionSpec, planCall, stockStrikeStep, yearsTo } from "@/lib/nifty-options";
+import { bestTrade, type GapKind, gapStats, nextSession, type ScenarioTrade, tomorrowPlan } from "@/lib/nifty-scenarios";
 import { NIFTY, NIFTY50_STOCKS, symbolOf } from "@/lib/symbols";
 import { type PanelCtx, PlanPanel, ScenarioPanel, TradeSettingsBar, useTraderSettings } from "./CallPlanCard";
 import CandleChart, { type ChannelDraw } from "./CandleChart";
@@ -201,6 +198,42 @@ export default function NiftyChannels() {
   const lastClose = bars?.[bars.length - 1]?.close ?? 0;
   const opt: OptionSpec | null = !frame.intraday ? null : isNifty ? NIFTY_OPTIONS : { strikeStep: stockStrikeStep(lastClose), monthly: true };
   const sized = useMemo(() => ({ ...trader, lotSize: isNifty ? trader.lotSize : (lotSizes[symbol] ?? 0) }), [trader, isNifty, lotSizes, symbol]);
+
+  // Real premiums from Kite when you're logged in: the market's implied volatility replaces India VIX in every estimate.
+  const lastBar = bars?.[bars.length - 1] ?? null;
+  const qExpiry = opt && lastBar ? (opt.monthly ? monthlyExpiry(lastBar.day) : nextExpiry(lastBar.day)) : null;
+  const qStrike = opt && lastClose ? Math.round(Math.round(lastClose / opt.strikeStep) * opt.strikeStep * 100) / 100 : null;
+  const qKey = qExpiry && qStrike ? `${symbol}|${qExpiry}|${qStrike}` : null;
+  const [quote, setQuote] = useState<{ key: string; spot: number | null; ce: number | null; pe: number | null } | null>(null);
+  useEffect(() => {
+    if (!qKey) return;
+    let live = true;
+    const [s, e, k] = qKey.split("|");
+    const load = () =>
+      fetch(`/api/kite/option-quote?symbol=${encodeURIComponent(s)}&expiry=${e}&strike=${k}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j) => live && j && setQuote({ key: qKey, spot: j.spot, ce: j.ce, pe: j.pe }))
+        .catch(() => undefined);
+    load();
+    const id = setInterval(() => marketOpen() && load(), REFRESH_MS);
+    return () => {
+      live = false;
+      clearInterval(id);
+    };
+  }, [qKey]);
+  const liveIv = useMemo(() => {
+    if (!quote || quote.key !== qKey || !lastBar || !qExpiry || !qStrike) return null;
+    const spot = quote.spot ?? lastBar.close;
+    const T = yearsTo(qExpiry, lastBar.day, lastBar.time);
+    const ivs = [quote.ce ? impliedVol("CE", quote.ce, spot, qStrike, T) : null, quote.pe ? impliedVol("PE", quote.pe, spot, qStrike, T) : null].filter(
+      (v): v is number => v !== null,
+    );
+    return ivs.length ? (ivs.reduce((a, b) => a + b, 0) / ivs.length) * 100 : null;
+  }, [quote, qKey, lastBar, qExpiry, qStrike]);
+  const vol = liveIv ?? vix;
+  const priced = liveIv ? `Kite prices (IV ${liveIv.toFixed(1)}%)` : "estimates";
+  // CE or PE: the side the Algo strategy's price-action bias favours for each session.
+  const trend = useMemo(() => (bars ? trendSide(bars) : null), [bars]);
   const changeSettings = (v: typeof trader) => {
     if (isNifty) return setTrader(v);
     const lots = { ...lotSizes, [symbol]: v.lotSize };
@@ -236,8 +269,8 @@ export default function NiftyChannels() {
     if (!bars || !enough || !opt) return [];
     const days = [...new Set(bars.map((b) => b.day))];
     const from = bars.findIndex((b) => b.day === days[Math.max(0, days.length - sessions)]);
-    return playSessions(bars, from, bars.length - 1, sources, sized, vix, frame, opt);
-  }, [bars, sources, sized, vix, sessions, frame, opt?.strikeStep, opt?.monthly, enough]);
+    return playSessions(bars, from, bars.length - 1, sources, sized, vol, frame, opt, trend);
+  }, [bars, sources, sized, vol, sessions, frame, opt?.strikeStep, opt?.monthly, enough, trend]);
 
   // The walk-forward test redraws each channel at every candle, so run it after the page has painted.
   const [records, setRecords] = useState<Partial<Record<AutoKey, SetupRecord[]>> | null>(null);
@@ -294,7 +327,7 @@ export default function NiftyChannels() {
   const open = today?.open ?? null;
   // After the close: tomorrow's plan for a gap-up, flat or gap-down open, drawn in the projected area.
   const stats = sessionDone && opt ? gapStats(bars) : null;
-  const tomorrow = stats && opt ? tomorrowPlan(bars, items.map(({ key, label, ch }) => ({ key, label, ch })), stats, sized, vix, records, frame, opt) : null;
+  const tomorrow = stats && opt ? tomorrowPlan(bars, items.map(({ key, label, ch }) => ({ key, label, ch })), stats, sized, vol, records, frame, opt, trend?.(nextSession(last.day)) ?? null) : null;
   const picked = tomorrow?.scenarios.find((x) => x.kind === gapPick) ?? null;
   const nextX = n - start;
   const gapPoints = tomorrow
@@ -320,10 +353,11 @@ export default function NiftyChannels() {
     { key: `${tag}s`, from, price: t.stop, label: `SL ${fmt(t.stop)}`, color: "var(--loss)", dash: true },
   ];
   const tomorrowLines = best ? tradeLines(best, nextX, "t", "Buy") : [];
+  const side = trend?.(last.day) ?? null;
   // Live, while waiting: the next likely trade from the current price, drawn as "if triggered".
   const nextLive =
     !sessionDone && !open && !today?.blocked
-      ? bestTrade(items.map(({ key, label, ch }) => ({ key, label, ch })), ltp, n, last.day, last.time, sized, vix, records, frame, opt).best
+      ? bestTrade(items.map(({ key, label, ch }) => ({ key, label, ch })), ltp, n, last.day, last.time, sized, vol, records, frame, opt, side).best
       : null;
   const planLines = open
     ? tradeLines(open, open.entryIndex - start, "o", "Bought")
@@ -337,9 +371,10 @@ export default function NiftyChannels() {
         .map((t) => ({ channel: it.key, text: `${SETUP_LABEL[t.name]} — ${t.text.replace(/ Target .*$/, "")}`, near: Math.abs(lineAt(it.ch, n).mid - ltp) })),
     )
     .sort((a, b) => a.near - b.near);
-  const previewPlan = opt ? planCall(sized, ltp, last.day, last.time, vix, 40 * frame.scale, 80 * frame.scale, opt) : null;
+  const previewPlan = opt ? planCall(sized, ltp, last.day, last.time, vol, 40 * frame.scale, 80 * frame.scale, opt, side === "down" ? "PE" : "CE") : null;
+  const previewRight = side ? previewPlan?.right : "CE/PE";
   const preview = previewPlan
-    ? `If one triggers: ${Math.min(sized.maxLots, Math.floor(sized.capital / (previewPlan.premium * sized.lotSize)))} × ${previewPlan.strike} CE/PE (${fmtDate(previewPlan.expiry).replace(/ \d{2,4}$/, "")}) at ≈ ₹${previewPlan.premium.toFixed(0)}`
+    ? `If one triggers: ${Math.min(sized.maxLots, Math.floor(sized.capital / (previewPlan.premium * sized.lotSize)))} × ${previewPlan.strike} ${previewRight} (${fmtDate(previewPlan.expiry).replace(/ \d{2,4}$/, "")}) at ≈ ₹${previewPlan.premium.toFixed(0)}`
     : null;
   // Project to the end of the current session, or through the whole next one once today is over; daily and weekly: two holds ahead.
   const future = frame.intraday ? Math.max(1, (sessionDone ? frame.perDay : candlesLeft(frame, last.time)) - (formingBar ? 1 : 0)) : 2 * frame.maxHold;
@@ -444,7 +479,7 @@ export default function NiftyChannels() {
         <TradeSettingsBar
           s={sized}
           onChange={changeSettings}
-          strikeLabel={open?.plan ? `(${open.plan.strike} ${open.plan.right} you hold)` : previewPlan ? `(${previewPlan.strike} CE/PE)` : ""}
+          strikeLabel={open?.plan ? `(${open.plan.strike} ${open.plan.right} you hold)` : previewPlan ? `(${previewPlan.strike} ${previewRight})` : ""}
           estimate={previewPlan && !trader.premiumOverride ? previewPlan.premium : null}
           lotLabel={isNifty ? "Nifty lot size (check NSE's current one)" : `${sym.code} lot size (check NSE's current one)`}
           note={
@@ -493,10 +528,11 @@ export default function NiftyChannels() {
                 onPick={setGapPick}
                 lastDay={today ? { label: fmtDate(today.day).replace(/ \d{2,4}$/, ""), trades: today.trades.length, net: today.trades.reduce((a, t) => a + (t.rupees ?? 0), 0) } : null}
                 ctx={ctx}
+                priced={priced}
                 onHide={() => setPanel(false)}
               />
             ) : panel ? (
-              <PlanPanel today={sessionDone && today ? { ...today, open: null, blocked: null } : today} dayLabel={sessionDone ? fmtDate(last.day).replace(/ \d{2,4}$/, "") : "Today"} nextSession={sessionDone} ltp={ltp} forming={formingBar?.time ?? null} labelOf={labelOf} watch={watch} preview={preview} ctx={ctx} next={nextLive ? { label: labelOf(nextLive.channel), side: nextLive.side, setup: SETUP_LABEL[nextLive.setup], entry: nextLive.entry, stop: nextLive.stop, target: nextLive.target, plan: nextLive.plan } : null} onHide={() => setPanel(false)} />
+              <PlanPanel today={sessionDone && today ? { ...today, open: null, blocked: null } : today} dayLabel={sessionDone ? fmtDate(last.day).replace(/ \d{2,4}$/, "") : "Today"} nextSession={sessionDone} ltp={ltp} forming={formingBar?.time ?? null} labelOf={labelOf} watch={watch} preview={preview} ctx={ctx} priced={priced} next={nextLive ? { label: labelOf(nextLive.channel), side: nextLive.side, setup: SETUP_LABEL[nextLive.setup], entry: nextLive.entry, stop: nextLive.stop, target: nextLive.target, plan: nextLive.plan } : null} onHide={() => setPanel(false)} />
             ) : (
               <button className="btn btn-sm" onClick={() => setPanel(true)}>
                 {open ? "▲ In a trade — show" : sessionDone ? "Show tomorrow's plan" : "Show trade plan"}
@@ -521,14 +557,14 @@ export default function NiftyChannels() {
             <i style={{ background: "var(--grid)" }} />
             Projected
           </span>
-          {frame.intraday && <span>▲ MB / BR buy · ✓ ✗ exit</span>}
+          {frame.intraday && <span>▲ CE · ▼ PE · ✓ ✗ exit</span>}
           <span>
             Buy / SL / Target lines
             <Info label="About the Buy, SL and Target lines">
               <strong>Buy</strong> is where a setup triggers (a candle close). <strong>SL</strong> (stop loss) is where the trade is wrong — exit
-              there, no exceptions. <strong>Target</strong> is the next channel line. &quot;If hit&quot; lines are the next likely trade from the current
+              there, no exceptions. <strong>Target</strong> is the next channel line, or 2× the risk if that is nearer. &quot;If hit&quot; lines are the next likely trade from the current
               price; they only count once a candle closes through the Buy level.
-              {opt && " The ₹ figures are the estimated call premium at each level, from delta — check the real premium in Kite."}
+              {opt && " The ₹ figures are the option premium at each level: from Kite's live prices when you're logged in to Zerodha, otherwise estimated from India VIX."}
             </Info>
           </span>
         </div>
@@ -536,14 +572,6 @@ export default function NiftyChannels() {
       </div>
 
       <NextCandle bars={bars} items={items} frame={frame} />
-
-      <div className="grid grid-2">
-        {items.map((it) => (
-          <SignalCard key={it.key} item={it} bars={bars} frame={frame} record={it.auto ? records?.[it.key as AutoKey] : undefined} />
-        ))}
-      </div>
-
-      <BacktestCard records={records} bars={bars} frame={frame} auto={AUTO} />
     </div>
   );
 }
@@ -715,150 +743,6 @@ function NextCandle({ bars, items, frame }: { bars: Bar15[]; items: Item[]; fram
             })}
           </tbody>
         </table>
-      </div>
-    </div>
-  );
-}
-
-function SignalCard({ item, bars, frame, record }: { item: Item; bars: Bar15[]; frame: Frame; record?: SetupRecord[] }) {
-  const { ch, label, color } = item;
-  const n = bars.length;
-  const last = bars[n - 1];
-  const signals = readSignals(bars, n - 1, ch, frame);
-  const next = triggers(ch, last, n, frame);
-  const rec = (name: string) => record?.find((r) => r.name === name);
-  return (
-    <div className="card">
-      <h2>
-        <span style={{ color }}>━</span> {label} channel: signal now
-        <Info label="About the setups">
-          <strong>Middle-line break up</strong>: a green candle closes above the middle line from below — target the top.{" "}
-          <strong>Bottom rejection</strong>: a green candle dips to the bottom line but closes above it — target the middle.{" "}
-          <strong>Top rejection</strong> and <strong>middle-line break down</strong> are the mirror images (for puts). The stop goes just past
-          the line that was used, at least {px(20 * frame.scale, last.close)} away. In past tests on Nifty 15-min, only the middle-line break up showed a small edge.
-        </Info>
-      </h2>
-      {signals.length ? (
-        signals.map((s) => {
-          const r = rec(s.name);
-          return (
-            <div key={s.name} style={{ marginBottom: 10 }}>
-              <span className="status" style={{ borderColor: s.side === "up" ? "var(--profit)" : "var(--loss)" }}>
-                <span aria-hidden style={{ color: s.side === "up" ? "var(--profit)" : "var(--loss)" }}>
-                  {s.side === "up" ? "▲" : "▼"}
-                </span>
-                {SETUP_LABEL[s.name]} on the {frame.intraday ? last.time : "last"} candle
-              </span>
-              <dl className="kv" style={{ marginTop: 8 }}>
-                <dt>Entry (close)</dt>
-                <dd>{fmt(s.entry)}</dd>
-                <dt>Stop</dt>
-                <dd>
-                  {fmt(s.stop)} ({px(s.risk, s.entry)} away)
-                </dd>
-                <dt>Target</dt>
-                <dd>
-                  {fmt(s.target)} ({signed(s.reward, s.entry)})
-                </dd>
-              </dl>
-              {!s.tradable && (
-                <div className="muted small">
-                  Would be skipped: {frame.intraday ? `outside ${frame.tradeFrom}–${frame.tradeTo}, ` : ""}stop wider than {px(MAX_RISK * frame.scale, last.close)}, or no room to the target.
-                </div>
-              )}
-              {r && r.trades > 0 && (
-                <div className="muted small" style={{ marginTop: 4 }}>
-                  Last {r.trades} times in this channel: {r.wins} gained, average {signed(r.avg, last.close)}.
-                </div>
-              )}
-            </div>
-          );
-        })
-      ) : (
-        <p style={{ marginTop: 0 }}>No setup on the last completed candle — wait.</p>
-      )}
-      <div className="muted small" style={{ marginBottom: 4 }}>
-        What the next {frame.label} close must do:
-      </div>
-      <ul className="small" style={{ margin: 0, paddingLeft: 18 }}>
-        {next.map((t) => {
-          const r = rec(t.name);
-          return (
-            <li key={t.name} style={{ marginBottom: 4 }}>
-              <strong>{SETUP_LABEL[t.name]}:</strong> {t.text}
-              {r && r.trades > 0 && (
-                <span className="muted">
-                  {" "}
-                  ({r.trades} past: {Math.round((r.wins / r.trades) * 100)}% gained, avg {signed(r.avg, last.close)})
-                </span>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-      {!item.auto && <div className="muted small" style={{ marginTop: 6 }}>Hand-drawn lines can&apos;t be backtested fairly — they were drawn knowing what came after.</div>}
-    </div>
-  );
-}
-
-function BacktestCard({ records, bars, frame, auto: AUTO }: { records: Partial<Record<AutoKey, SetupRecord[]>> | null; bars: Bar15[]; frame: Frame; auto: AutoSet }) {
-  const rows = records ? AUTO_KEYS.flatMap((k) => (records[k] ?? []).map((r) => ({ k, r }))) : [];
-  const total = rows.reduce((a, { r }) => a + r.trades, 0);
-  const from = bars[Math.max(0, bars.length - BACKTEST_CANDLES)];
-  const ref = bars[bars.length - 1].close;
-  const span = frame.intraday ? `${new Set(bars.slice(-BACKTEST_CANDLES).map((b) => b.day)).size} sessions` : `${Math.min(bars.length, BACKTEST_CANDLES)} candles`;
-  return (
-    <div className="card">
-      <h2>
-        How these setups did over the last {span}
-        <Info label="How the test works">
-          A walk-forward test: nothing it uses comes from the future. It shows how often the rules would have worked here, not whether they will
-          next time. Few trades (say under 30) mean very little.
-        </Info>
-      </h2>
-      <div className="muted small" style={{ marginBottom: 8 }}>
-        Since {fmtDate(from.day)}. At every {frame.label} close the channel was redrawn from earlier candles only, and every setup
-        {frame.intraday ? ` between ${frame.tradeFrom} and ${frame.tradeTo}` : ""} with a stop within {px(MAX_RISK * frame.scale, ref)} was taken at that
-        close and held to its target, its stop or {frame.intraday ? `the ${frame.last} candle` : `${frame.maxHold} candles`}. A candle that touched
-        both counts as the stop. Price points (₹ per share for a stock), before option premium, time decay and costs.
-      </div>
-      {!records ? (
-        <div className="empty">Testing…</div>
-      ) : (
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Channel · setup</th>
-                <th className="num">Trades</th>
-                <th className="num">Gained</th>
-                <th className="num">Hit target</th>
-                <th className="num">Hit stop</th>
-                <th className="num">Avg move</th>
-                <th className="num">Total</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map(({ k, r }) => (
-                <tr key={k + r.name}>
-                  <td>
-                    <span style={{ color: AUTO[k].color }}>━</span> {AUTO[k].label} · {SETUP_LABEL[r.name]}
-                  </td>
-                  <td className="num">{r.trades}</td>
-                  <td className="num">{r.trades ? `${Math.round((r.wins / r.trades) * 100)}%` : "—"}</td>
-                  <td className="num">{r.targets}</td>
-                  <td className="num">{r.stops}</td>
-                  <td className={`num ${r.avg > 0 ? "pos" : r.avg < 0 ? "neg" : ""}`}>{r.trades ? signed(r.avg, ref) : "—"}</td>
-                  <td className={`num ${r.total > 0 ? "pos" : r.total < 0 ? "neg" : ""}`}>{r.trades ? signed(r.total, ref) : "—"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      <div className="muted small" style={{ marginTop: 8 }}>
-        {total} trades is a small sample, and one market phase. A setup that did well here can fail in the next phase — treat
-        this as context, not a buy or sell signal.
       </div>
     </div>
   );
