@@ -56,6 +56,8 @@ export default function CandleChart({
   tickAt,
   dateLabel,
   tipLabel,
+  onPick,
+  draft = [],
   height = 380,
   ariaLabel,
 }: {
@@ -71,6 +73,10 @@ export default function CandleChart({
   dateLabel: (b: OhlcBar) => string;
   /** Tooltip title (default: the axis label). */
   tipLabel?: (b: OhlcBar) => string;
+  /** When set, a click or tap on the chart reports the candle index and price under it. */
+  onPick?: (i: number, price: number) => void;
+  /** Points already tapped while drawing (visible candle index and price). */
+  draft?: { i: number; price: number }[];
   height?: number;
   ariaLabel: string;
 }) {
@@ -129,6 +135,15 @@ export default function CandleChart({
     setHover(i >= 0 && i < n ? i : null);
   };
 
+  const onClick = (e: React.MouseEvent<SVGSVGElement>) => {
+    if (!onPick) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const i = Math.min(n - 1, Math.max(0, Math.floor((e.clientX - rect.left - M.left) / band)));
+    const py = e.clientY - rect.top;
+    if (py < M.top || py > M.top + plotH) return;
+    onPick(i, hi - ((py - M.top) / plotH) * (hi - lo));
+  };
+
   const h = hover !== null ? bars[hover] : null;
   const prevClose = hover !== null && hover > 0 ? bars[hover - 1].close : null;
   const visibleLevels = levels.filter((l) => l.price > lo && l.price < hi);
@@ -160,7 +175,7 @@ export default function CandleChart({
 
   return (
     <div ref={wrap} style={{ position: "relative", width: "100%" }}>
-      <svg width={width} height={height} role="img" aria-label={ariaLabel} onMouseMove={onMove} onMouseLeave={() => setHover(null)} style={{ display: "block" }}>
+      <svg width={width} height={height} role="img" aria-label={ariaLabel} onMouseMove={onMove} onMouseLeave={() => setHover(null)} onClick={onClick} style={{ display: "block", cursor: onPick ? "crosshair" : undefined }}>
         {yTicks.map((t) => (
           <g key={t}>
             <line x1={M.left} x2={M.left + plotW} y1={y(t)} y2={y(t)} stroke="var(--grid)" />
@@ -251,6 +266,12 @@ export default function CandleChart({
           </g>
         ))}
 
+        {draft.length >= 2 && (
+          <line x1={x(draft[0].i)} y1={y(draft[0].price)} x2={x(draft[1].i)} y2={y(draft[1].price)} stroke="var(--series-2)" strokeWidth={2} strokeDasharray="5 3" />
+        )}
+        {draft.map((d, k) => (
+          <circle key={k} cx={x(d.i)} cy={y(d.price)} r={5} fill="var(--series-2)" stroke="var(--surface)" strokeWidth={1.5} />
+        ))}
         {hover !== null && <line x1={x(hover)} x2={x(hover)} y1={M.top} y2={M.top + plotH} stroke="var(--text-2)" strokeDasharray="3 3" />}
         <rect x={M.left} y={M.top} width={plotW} height={plotH} fill="transparent" />
       </svg>

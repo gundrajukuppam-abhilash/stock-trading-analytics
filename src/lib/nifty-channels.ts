@@ -88,6 +88,14 @@ interface SwingRule {
   maxWidth: number;
   /** A close this many points through the base line breaks the channel. */
   brokenBy: number;
+  /** Which directions to look for (default both). */
+  dirs?: ("rising" | "falling")[];
+  /**
+   * When set, try every pair of swings and keep the line touched by the most swings (within this many
+   * points), the way a person draws it; ties go to the latest second swing, then the longest line.
+   * Otherwise the latest second swing with its nearest valid first swing wins.
+   */
+  touchTol?: number;
 }
 
 /**
@@ -98,7 +106,7 @@ interface SwingRule {
 function swingChannel(bars: Bar15[], n: number, r: SwingRule): Channel | null {
   const last = n - 1;
   const found: (Channel & { j2: number })[] = [];
-  for (const rising of [true, false]) {
+  for (const rising of (r.dirs ?? ["rising", "falling"]).map((d) => d === "rising")) {
     const arr = (j: number) => (rising ? bars[j].low : bars[j].high);
     const piv: number[] = [];
     for (let j = Math.max(r.from, r.k); j < n - r.k; j++) {
@@ -106,29 +114,56 @@ function swingChannel(bars: Bar15[], n: number, r: SwingRule): Channel | null {
       for (let q = j - r.k; q <= j + r.k && ok; q++) if (rising ? arr(q) < arr(j) : arr(q) > arr(j)) ok = false;
       if (ok) piv.push(j);
     }
+    /** The channel on the line through pivots j1 and j2, or null if price broke it or it's the wrong width. */
+    const build = (j1: number, j2: number): (Channel & { j2: number }) | null => {
+      const m = (arr(j2) - arr(j1)) / (j2 - j1);
+      let w = 0;
+      for (let x = j1; x < n; x++) {
+        const base = arr(j2) + m * (x - j2);
+        if (rising ? bars[x].close < base - r.brokenBy : bars[x].close > base + r.brokenBy) return null;
+        w = Math.max(w, rising ? bars[x].high - base : base - bars[x].low);
+      }
+      if (w < r.minWidth || w > r.maxWidth) return null;
+      const end = arr(j2) + m * (last - j2);
+      return { kind: rising ? "rising" : "falling", i0: j1, j2, m, at: last, low: rising ? end : end - w, up: rising ? end + w : end };
+    };
+    const ordered = (j1: number, j2: number) => j2 - j1 >= r.minGap && (rising ? arr(j1) < arr(j2) : arr(j1) > arr(j2));
+
+    if (r.touchTol !== undefined) {
+      let best: { ch: Channel & { j2: number }; touches: number } | null = null;
+      for (let b = piv.length - 1; b >= 0; b--) {
+        const j2 = piv[b];
+        if (j2 < r.anchorFrom) break;
+        for (let a = 0; a < b; a++) {
+          const j1 = piv[a];
+          if (!ordered(j1, j2)) continue;
+          const m = (arr(j2) - arr(j1)) / (j2 - j1);
+          let touches = 0;
+          for (let c = a; c < piv.length; c++) if (Math.abs(arr(piv[c]) - (arr(j1) + m * (piv[c] - j1))) <= r.touchTol) touches++;
+          // Pairs are visited latest-j2 first and longest first, so only strictly more touches replace the best.
+          if (best && touches <= best.touches) continue;
+          const ch = build(j1, j2);
+          if (ch) best = { ch, touches };
+        }
+      }
+      if (best) found.push(best.ch);
+      continue;
+    }
+
     for (let p = piv.length - 1; p >= 0; p--) {
       const j2 = piv[p];
       if (j2 < r.anchorFrom) break;
       let j1 = -1;
       for (let q = p - 1; q >= 0; q--) {
-        const j = piv[q];
-        if (j2 - j >= r.minGap && (rising ? arr(j) < arr(j2) : arr(j) > arr(j2))) {
-          j1 = j;
+        if (ordered(piv[q], j2)) {
+          j1 = piv[q];
           break;
         }
       }
       if (j1 < 0) continue;
-      const m = (arr(j2) - arr(j1)) / (j2 - j1);
-      let broken = false;
-      let w = 0;
-      for (let x = j1; x < n && !broken; x++) {
-        const base = arr(j2) + m * (x - j2);
-        if (rising ? bars[x].close < base - r.brokenBy : bars[x].close > base + r.brokenBy) broken = true;
-        w = Math.max(w, rising ? bars[x].high - base : base - bars[x].low);
-      }
-      if (broken || w < r.minWidth || w > r.maxWidth) continue;
-      const end = arr(j2) + m * (last - j2);
-      found.push({ kind: rising ? "rising" : "falling", i0: j1, j2, m, at: last, low: rising ? end : end - w, up: rising ? end + w : end });
+      const ch = build(j1, j2);
+      if (!ch) continue;
+      found.push(ch);
       break;
     }
   }
@@ -177,10 +212,22 @@ export function intradayChannel(bars: Bar15[], n = bars.length): Channel | null 
 
 export const BROAD_DAYS = 20;
 
-/** Broad channel: swings of 10 candles each side over the last 20 sessions. */
-export function broadChannel(bars: Bar15[], n = bars.length): Channel | null {
+const broadRule = (n: number, dir: "rising" | "falling"): SwingRule => {
   const from = Math.max(0, n - BROAD_DAYS * PER_DAY);
-  return swingChannel(bars, n, { k: 10, from, anchorFrom: from, minGap: 50, minWidth: 100, maxWidth: 1500, brokenBy: 30 });
+  return { k: 10, from, anchorFrom: from, minGap: 50, minWidth: 100, maxWidth: 1500, brokenBy: 30, dirs: [dir], touchTol: 25 };
+};
+
+/**
+ * Rising channel over the last 20 sessions: the unbroken line through two swing lows (10 candles each
+ * side, at least 2 sessions apart) that the most swing lows touch.
+ */
+export function risingChannel(bars: Bar15[], n = bars.length): Channel | null {
+  return swingChannel(bars, n, broadRule(n, "rising"));
+}
+
+/** Falling channel over the last 20 sessions: the unbroken line through two swing highs that the most swing highs touch. */
+export function fallingChannel(bars: Bar15[], n = bars.length): Channel | null {
+  return swingChannel(bars, n, broadRule(n, "falling"));
 }
 
 export interface ManualChannel {
@@ -201,6 +248,22 @@ export function manualChannel(bars: Bar15[], d: ManualChannel, n = bars.length):
   const m = (d.p2 - d.p1) / (i2 - i1);
   const base = d.p1 + m * (n - 1 - i1);
   return { kind: "yours", i0: Math.min(i1, i2), m, at: n - 1, low: d.line === "bottom" ? base : base - d.width, up: d.line === "bottom" ? base + d.width : base };
+}
+
+/**
+ * A channel from three taps on the chart, the way charting tools draw a parallel channel: the first two
+ * taps set one line, the third sets the width. Returns null if the taps don't make a channel.
+ */
+export function channelFromTaps(bars: Bar15[], taps: { i: number; price: number }[]): ManualChannel | null {
+  if (taps.length < 3) return null;
+  const [a, b, c] = taps;
+  if (a.i === b.i || !bars[a.i] || !bars[b.i] || !bars[c.i]) return null;
+  const [p, q] = a.i < b.i ? [a, b] : [b, a];
+  const lineAtC = p.price + ((q.price - p.price) / (q.i - p.i)) * (c.i - p.i);
+  const width = c.price - lineAtC;
+  if (Math.abs(width) < 5) return null;
+  const r = (v: number) => Math.round(v * 100) / 100;
+  return { line: width > 0 ? "bottom" : "top", t1: bars[p.i].t, p1: r(p.price), t2: bars[q.i].t, p2: r(q.price), width: r(Math.abs(width)) };
 }
 
 export type SetupName = "TOP REJECTION" | "BOTTOM REJECTION" | "MIDDLE BREAK UP" | "MIDDLE BREAK DOWN";

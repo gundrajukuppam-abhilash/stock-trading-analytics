@@ -5,10 +5,11 @@ import { fmtDate } from "@/lib/format";
 import {
   type Bar15,
   backtest,
-  broadChannel,
   type Channel,
+  channelFromTaps,
   type ChannelFinder,
   completed,
+  fallingChannel,
   intradayChannel,
   istParts,
   lineAt,
@@ -17,21 +18,34 @@ import {
   PER_DAY,
   position,
   readSignals,
+  risingChannel,
   SETUP_LABEL,
   type SetupRecord,
   triggers,
 } from "@/lib/nifty-channels";
+import CallPlanCard from "./CallPlanCard";
 import CandleChart, { type ChannelDraw } from "./CandleChart";
 
-type Key = "broad" | "intraday" | "yours";
-const META: Record<Key, { label: string; color: string; about: string }> = {
-  broad: { label: "Broad", color: "var(--series-1)", about: "Through swings of 10 candles each side over the last 20 sessions" },
-  intraday: { label: "Intraday", color: "var(--series-3)", about: "Through swings of 2 candles each side since yesterday's open, anchored today" },
-  yours: { label: "Yours", color: "var(--series-2)", about: "Your own two points and width" },
+type AutoKey = "rising" | "falling" | "intraday";
+const AUTO: Record<AutoKey, { label: string; color: string; about: string; find: ChannelFinder }> = {
+  rising: { label: "Rising", color: "var(--series-1)", about: "the unbroken line touched by the most swing lows (10 candles each side) in the last 20 sessions", find: risingChannel },
+  falling: { label: "Falling", color: "var(--series-3)", about: "the unbroken line touched by the most swing highs in the last 20 sessions", find: fallingChannel },
+  intraday: { label: "Intraday", color: "var(--series-4)", about: "through 2-candle swings since yesterday's open, anchored today", find: intradayChannel },
 };
-const FINDERS: Record<Exclude<Key, "yours">, ChannelFinder> = { broad: broadChannel, intraday: intradayChannel };
-const SESSIONS = [3, 5, 10, 20];
-const STORE = "tl_nifty_channel";
+const AUTO_KEYS = Object.keys(AUTO) as AutoKey[];
+
+/** One channel shown on the page: drawn by rule, or by you. */
+export interface Item {
+  key: string;
+  label: string;
+  color: string;
+  ch: Channel;
+  auto: boolean;
+}
+
+const SESSIONS = [3, 5, 10, 15, 20];
+const STORE = "tl_nifty_channels";
+const OLD_STORE = "tl_nifty_channel";
 const REFRESH_MS = 2 * 60 * 1000;
 
 const fmt = (n: number) => Math.round(n).toLocaleString("en-IN");
@@ -45,24 +59,40 @@ function marketOpen(): boolean {
   return d >= 1 && d <= 5 && hm >= "09:15" && hm <= "15:30";
 }
 
+function loadDrawn(): ManualChannel[] {
+  try {
+    const list = localStorage.getItem(STORE);
+    if (list) return JSON.parse(list);
+    const one = localStorage.getItem(OLD_STORE);
+    return one ? [JSON.parse(one)] : [];
+  } catch {
+    return [];
+  }
+}
+
+const TAP_HINT = ["Tap the first point of one line", "Tap a second point on the same line", "Tap the opposite line to set the width"];
+
 export default function NiftyChannels() {
   const [raw, setRaw] = useState<Bar15[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [vix, setVix] = useState<number | null>(null);
   const [now, setNow] = useState(nowSec());
-  const [sessions, setSessions] = useState(5);
-  const [show, setShow] = useState<Record<Key, boolean>>({ broad: true, intraday: true, yours: true });
-  const [mine, setMine] = useState<ManualChannel | null>(null);
-  const [editing, setEditing] = useState(false);
+  const [sessions, setSessions] = useState(10);
+  const [show, setShow] = useState<Record<string, boolean>>({ rising: true, falling: true, intraday: true, drawn: true });
+  const [drawn, setDrawn] = useState<ManualChannel[]>([]);
+  const [taps, setTaps] = useState<{ i: number; price: number }[] | null>(null);
+  const [typing, setTyping] = useState(false);
 
   useEffect(() => {
-    if (window.matchMedia("(max-width: 600px)").matches) setSessions(3);
-    try {
-      const saved = localStorage.getItem(STORE);
-      if (saved) setMine(JSON.parse(saved));
-    } catch {
-      /* ignore a bad saved value */
-    }
+    if (window.matchMedia("(max-width: 600px)").matches) setSessions(5);
+    setDrawn(loadDrawn());
   }, []);
+
+  const saveDrawn = (list: ManualChannel[]) => {
+    setDrawn(list);
+    localStorage.setItem(STORE, JSON.stringify(list));
+    localStorage.removeItem(OLD_STORE);
+  };
 
   useEffect(() => {
     let live = true;
@@ -73,6 +103,7 @@ export default function NiftyChannels() {
           if (!res.ok) throw new Error(json.error ?? "Could not load 15-minute prices");
           if (live) {
             setRaw(json.bars);
+            setVix(json.vix ?? null);
             setNow(nowSec());
             setError(null);
           }
@@ -89,18 +120,26 @@ export default function NiftyChannels() {
 
   const bars = useMemo(() => (raw ? completed(raw, now) : null), [raw, now]);
 
-  const channels = useMemo(() => {
+  const auto = useMemo(() => {
     if (!bars || bars.length < 2 * PER_DAY) return null;
-    const out: Partial<Record<Key, Channel | null>> = { broad: broadChannel(bars), intraday: intradayChannel(bars) };
-    if (mine) out.yours = manualChannel(bars, mine);
+    return Object.fromEntries(AUTO_KEYS.map((k) => [k, AUTO[k].find(bars, bars.length)])) as Record<AutoKey, Channel | null>;
+  }, [bars]);
+
+  const items: Item[] = useMemo(() => {
+    if (!bars || !auto) return [];
+    const out: Item[] = AUTO_KEYS.filter((k) => auto[k]).map((k) => ({ key: k, label: AUTO[k].label, color: AUTO[k].color, ch: auto[k]!, auto: true }));
+    drawn.forEach((d, j) => {
+      const ch = manualChannel(bars, d);
+      if (ch) out.push({ key: `drawn${j}`, label: drawn.length > 1 ? `Yours ${j + 1}` : "Yours", color: "var(--series-2)", ch, auto: false });
+    });
     return out;
-  }, [bars, mine]);
+  }, [bars, auto, drawn]);
 
   // The walk-forward test redraws each channel at every candle, so run it after the page has painted.
-  const [records, setRecords] = useState<Partial<Record<Key, SetupRecord[]>> | null>(null);
+  const [records, setRecords] = useState<Partial<Record<AutoKey, SetupRecord[]>> | null>(null);
   useEffect(() => {
     if (!bars) return;
-    const id = setTimeout(() => setRecords({ broad: backtest(bars, broadChannel).records, intraday: backtest(bars, intradayChannel).records }), 50);
+    const id = setTimeout(() => setRecords(Object.fromEntries(AUTO_KEYS.map((k) => [k, backtest(bars, AUTO[k].find).records]))), 50);
     return () => clearTimeout(id);
   }, [bars]);
 
@@ -116,7 +155,7 @@ export default function NiftyChannels() {
       </div>
     );
   }
-  if (!bars || !channels) return <div className="empty">Loading 15-minute Nifty candles…</div>;
+  if (!bars || !auto) return <div className="empty">Loading 15-minute Nifty candles…</div>;
 
   const n = bars.length;
   const last = bars[n - 1];
@@ -127,13 +166,18 @@ export default function NiftyChannels() {
   const sessionDone = last.time === "15:15";
   // Project to the end of the current session, or through the whole next one once today is over.
   const future = sessionDone ? PER_DAY : Math.max(1, (15 * 60 + 15 - (Number(last.time.slice(0, 2)) * 60 + Number(last.time.slice(3)))) / 15);
-  const keys = (Object.keys(channels) as Key[]).filter((k) => channels[k]);
-  const draws: ChannelDraw[] = keys
-    .filter((k) => show[k])
-    .map((k) => {
-      const c = channels[k]!;
-      return { key: k, label: META[k].label, color: META[k].color, i0: c.i0 - start, at: c.at - start, m: c.m, low: c.low, up: c.up };
-    });
+  const shown = items.filter((it) => (it.auto ? show[it.key] : show.drawn));
+  const draws: ChannelDraw[] = shown.map(({ key, label, color, ch }) => ({ key, label, color, i0: ch.i0 - start, at: ch.at - start, m: ch.m, low: ch.low, up: ch.up }));
+  const brokenDrawn = drawn.length - items.filter((it) => !it.auto).length;
+
+  const pick = (i: number, price: number) => {
+    if (!taps) return;
+    const next = [...taps, { i: start + i, price }];
+    if (next.length < 3) return setTaps(next);
+    const ch = channelFromTaps(bars, next);
+    setTaps(null);
+    if (ch) saveDrawn([...drawn, ch]);
+  };
 
   return (
     <div className="stack">
@@ -154,19 +198,56 @@ export default function NiftyChannels() {
                 </option>
               ))}
             </select>
-            {(["broad", "intraday", "yours"] as Key[]).map((k) =>
-              k === "yours" && !mine ? null : (
-                <label key={k} className="check small">
-                  <input type="checkbox" checked={show[k]} onChange={(e) => setShow({ ...show, [k]: e.target.checked })} /> {META[k].label}
-                </label>
-              ),
+            {AUTO_KEYS.map((k) => (
+              <label key={k} className="check small">
+                <input type="checkbox" checked={show[k]} onChange={(e) => setShow({ ...show, [k]: e.target.checked })} />{" "}
+                <span style={{ color: AUTO[k].color }}>━</span> {AUTO[k].label}
+              </label>
+            ))}
+            {drawn.length > 0 && (
+              <label className="check small">
+                <input type="checkbox" checked={show.drawn} onChange={(e) => setShow({ ...show, drawn: e.target.checked })} />{" "}
+                <span style={{ color: "var(--series-2)" }}>━</span> Yours
+              </label>
             )}
-            <button className="btn btn-sm" onClick={() => setEditing(!editing)}>
-              {mine ? "Edit your channel" : "Draw your own"}
-            </button>
           </div>
         </div>
-        {editing && <ManualForm bars={bars} value={mine} onSave={(v) => (setMine(v), setEditing(false), v ? localStorage.setItem(STORE, JSON.stringify(v)) : localStorage.removeItem(STORE))} />}
+
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 8 }}>
+          {taps ? (
+            <>
+              <span className="status" style={{ borderColor: "var(--series-2)" }}>
+                <span aria-hidden style={{ color: "var(--series-2)" }}>
+                  ✎
+                </span>
+                {taps.length + 1}/3 · {TAP_HINT[taps.length]}
+              </span>
+              <button className="btn btn-sm" onClick={() => setTaps(null)}>
+                Cancel
+              </button>
+            </>
+          ) : (
+            <>
+              <button className="btn btn-sm btn-primary" onClick={() => (setTaps([]), setTyping(false))}>
+                ✎ Draw a channel on the chart
+              </button>
+              <button className="btn btn-sm" onClick={() => setTyping(!typing)}>
+                Type exact points
+              </button>
+            </>
+          )}
+          {drawn.map((d, j) => (
+            <span key={j} className="badge" style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+              <span style={{ color: "var(--series-2)" }}>━</span>
+              {drawn.length > 1 ? `Yours ${j + 1}` : "Yours"}: {d.line} line {fmt(d.p1)} → {fmt(d.p2)}, width {fmt(d.width)}
+              <button className="btn btn-sm" style={{ padding: "0 6px", height: 20 }} aria-label={`Delete channel ${j + 1}`} onClick={() => saveDrawn(drawn.filter((_, q) => q !== j))}>
+                ✕
+              </button>
+            </span>
+          ))}
+        </div>
+        {typing && !taps && <ManualForm bars={bars} onSave={(v) => (saveDrawn([...drawn, v]), setTyping(false))} />}
+
         <CandleChart
           bars={visible.map((b) => ({ key: String(b.t), date: b.day, end: b.day, open: b.open, high: b.high, low: b.low, close: b.close }))}
           channels={draws}
@@ -174,14 +255,16 @@ export default function NiftyChannels() {
           tickAt={(i) => i === 0 || visible[i].day !== visible[i - 1].day}
           dateLabel={(b) => fmtDate(b.date).replace(/ \d{2,4}$/, "")}
           tipLabel={(b) => `${fmtDate(b.date)} · ${istParts(Number(b.key)).time}`}
-          height={420}
+          onPick={taps ? pick : undefined}
+          draft={(taps ?? []).filter((t) => t.i >= start).map((t) => ({ i: t.i - start, price: t.price }))}
+          height={440}
           ariaLabel="Nifty 50 15-minute candles with price channels"
         />
         <div className="legend" style={{ marginTop: 6, flexWrap: "wrap" }}>
-          {draws.map((d) => (
+          {shown.map((d) => (
             <span key={d.key}>
               <i style={{ background: d.color, height: 3, verticalAlign: 2 }} />
-              {META[d.key as Key].label} channel
+              {d.label} channel
             </span>
           ))}
           <span>
@@ -194,18 +277,22 @@ export default function NiftyChannels() {
           </span>
         </div>
         <div className="muted small" style={{ marginTop: 6 }}>
-          Right-edge numbers are each line&apos;s value for the next candle. {keys.map((k) => `${META[k].label}: ${META[k].about.toLowerCase()}.`).join(" ")}
-          {!channels.broad && " No broad channel fits the last 20 sessions cleanly right now."}
-          {!channels.intraday && " No clean intraday channel yet today."}
-          {mine && !channels.yours && " Your channel's points aren't in the last 60 sessions of data — redraw it."}
+          Right-edge numbers are each line&apos;s value for the next candle.{" "}
+          {AUTO_KEYS.map((k) => `${AUTO[k].label}: ${AUTO[k].about}.`).join(" ")}
+          {!auto.rising && " No unbroken rising channel in the last 20 sessions."}
+          {!auto.falling && " No unbroken falling channel in the last 20 sessions."}
+          {!auto.intraday && " No clean intraday channel yet today."}
+          {brokenDrawn > 0 && " A channel you drew starts before the last 60 sessions of data, so it can't be shown — draw it again."}
         </div>
       </div>
 
-      <NextCandle bars={bars} channels={channels} keys={keys} />
+      <CallPlanCard bars={bars} items={items} vix={vix} records={records} />
+
+      <NextCandle bars={bars} items={items} />
 
       <div className="grid grid-2">
-        {keys.map((k) => (
-          <SignalCard key={k} k={k} bars={bars} ch={channels[k]!} record={records?.[k as "broad" | "intraday"]} />
+        {items.map((it) => (
+          <SignalCard key={it.key} item={it} bars={bars} record={it.auto ? records?.[it.key as AutoKey] : undefined} />
         ))}
       </div>
 
@@ -214,7 +301,7 @@ export default function NiftyChannels() {
   );
 }
 
-function NextCandle({ bars, channels, keys }: { bars: Bar15[]; channels: Partial<Record<Key, Channel | null>>; keys: Key[] }) {
+function NextCandle({ bars, items }: { bars: Bar15[]; items: Item[] }) {
   const n = bars.length;
   const last = bars[n - 1];
   const sessionDone = last.time === "15:15";
@@ -235,15 +322,14 @@ function NextCandle({ bars, channels, keys }: { bars: Bar15[]; channels: Partial
             </tr>
           </thead>
           <tbody>
-            {keys.flatMap((k) => {
-              const c = channels[k]!;
+            {items.flatMap(({ key: k, label, color, ch: c }) => {
               const next = lineAt(c, n);
               const end = lineAt(c, endIdx);
               const broken = last.close > lineAt(c, n - 1).up + 30 || last.close < lineAt(c, n - 1).low - 30;
               return [
                 <tr key={`${k}n`}>
                   <td>
-                    <span style={{ color: META[k].color }}>━</span> <strong>{META[k].label}</strong> · next candle
+                    <span style={{ color }}>━</span> <strong>{label}</strong> · next candle
                     {broken && (
                       <>
                         {" "}
@@ -277,7 +363,8 @@ function NextCandle({ bars, channels, keys }: { bars: Bar15[]; channels: Partial
   );
 }
 
-function SignalCard({ k, bars, ch, record }: { k: Key; bars: Bar15[]; ch: Channel; record?: SetupRecord[] }) {
+function SignalCard({ item, bars, record }: { item: Item; bars: Bar15[]; record?: SetupRecord[] }) {
+  const { ch, label, color } = item;
   const n = bars.length;
   const last = bars[n - 1];
   const signals = readSignals(bars, n - 1, ch);
@@ -286,7 +373,7 @@ function SignalCard({ k, bars, ch, record }: { k: Key; bars: Bar15[]; ch: Channe
   return (
     <div className="card">
       <h2>
-        <span style={{ color: META[k].color }}>━</span> {META[k].label} channel: signal now
+        <span style={{ color }}>━</span> {label} channel: signal now
       </h2>
       {signals.length ? (
         signals.map((s) => {
@@ -342,13 +429,13 @@ function SignalCard({ k, bars, ch, record }: { k: Key; bars: Bar15[]; ch: Channe
           );
         })}
       </ul>
-      {k === "yours" && <div className="muted small" style={{ marginTop: 6 }}>Hand-drawn lines can&apos;t be backtested fairly — they were drawn knowing what came after.</div>}
+      {!item.auto && <div className="muted small" style={{ marginTop: 6 }}>Hand-drawn lines can&apos;t be backtested fairly — they were drawn knowing what came after.</div>}
     </div>
   );
 }
 
-function BacktestCard({ records, sessions }: { records: Partial<Record<Key, SetupRecord[]>> | null; sessions: number }) {
-  const rows = records ? (["broad", "intraday"] as const).flatMap((k) => (records[k] ?? []).map((r) => ({ k, r }))) : [];
+function BacktestCard({ records, sessions }: { records: Partial<Record<AutoKey, SetupRecord[]>> | null; sessions: number }) {
+  const rows = records ? AUTO_KEYS.flatMap((k) => (records[k] ?? []).map((r) => ({ k, r }))) : [];
   const total = rows.reduce((a, { r }) => a + r.trades, 0);
   return (
     <div className="card">
@@ -378,7 +465,7 @@ function BacktestCard({ records, sessions }: { records: Partial<Record<Key, Setu
               {rows.map(({ k, r }) => (
                 <tr key={k + r.name}>
                   <td>
-                    <span style={{ color: META[k].color }}>━</span> {META[k].label} · {SETUP_LABEL[r.name]}
+                    <span style={{ color: AUTO[k].color }}>━</span> {AUTO[k].label} · {SETUP_LABEL[r.name]}
                   </td>
                   <td className="num">{r.trades}</td>
                   <td className="num">{r.trades ? `${Math.round((r.wins / r.trades) * 100)}%` : "—"}</td>
@@ -400,7 +487,8 @@ function BacktestCard({ records, sessions }: { records: Partial<Record<Key, Setu
   );
 }
 
-function ManualForm({ bars, value, onSave }: { bars: Bar15[]; value: ManualChannel | null; onSave: (v: ManualChannel | null) => void }) {
+function ManualForm({ bars, onSave }: { bars: Bar15[]; onSave: (v: ManualChannel) => void }) {
+  const value: ManualChannel | null = null as ManualChannel | null;
   const days = [...new Set(bars.map((b) => b.day))].reverse();
   const times = [...new Set(bars.map((b) => b.time))].sort();
   const find = (t: number | undefined) => bars.find((b) => b.t === t);
@@ -473,11 +561,6 @@ function ManualForm({ bars, value, onSave }: { bars: Bar15[]; value: ManualChann
         <button className="btn btn-sm btn-primary" onClick={save}>
           Save channel
         </button>
-        {value && (
-          <button className="btn btn-sm" onClick={() => onSave(null)}>
-            Remove
-          </button>
-        )}
       </div>
     </div>
   );

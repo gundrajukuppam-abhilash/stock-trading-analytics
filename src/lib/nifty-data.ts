@@ -60,3 +60,19 @@ export async function fetchNifty15m(): Promise<Bar15[]> {
   if (!res.ok) throw new Error(`Market data provider returned ${res.status}`);
   return parseYahoo15m(await res.json()).map((b) => ({ ...b, open: r2(b.open), high: r2(b.high), low: r2(b.low), close: r2(b.close) }));
 }
+
+/** Latest India VIX (annualised implied volatility, in percent), or null if it can't be fetched. */
+export async function fetchIndiaVix(): Promise<number | null> {
+  try {
+    const res = await fetch(`${YAHOO_CHART.replace("%5ENSEI", "%5EINDIAVIX")}?interval=1d&range=5d`, {
+      headers: { "User-Agent": "Mozilla/5.0 (compatible; TradeLens/1.0)", Accept: "application/json" },
+      next: { revalidate: INTRADAY_REFRESH_SECONDS },
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { chart?: { result?: { meta?: { regularMarketPrice?: number } }[] } };
+    const v = json.chart?.result?.[0]?.meta?.regularMarketPrice;
+    return typeof v === "number" && v > 0 ? v : null;
+  } catch {
+    return null;
+  }
+}

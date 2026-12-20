@@ -13,6 +13,7 @@
   --series-1: #257de0;
   --series-2: #f47230;
   --series-3: #6a4ce2;
+  --series-4: #00b894;
   --grid: #eceef1;
   --radius: 12px;
 }
@@ -31,6 +32,7 @@
     --series-1: #338ced;
     --series-2: #e76624;
     --series-3: #9887ef;
+    --series-4: #00a888;
     --grid: #2a2b2e;
   }
 }
