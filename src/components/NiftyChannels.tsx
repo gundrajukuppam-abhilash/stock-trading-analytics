@@ -25,7 +25,7 @@ import {
 } from "@/lib/nifty-channels";
 import { type ChannelSource, LONG_SETUPS, playSessions } from "@/lib/nifty-plan";
 import { planCall } from "@/lib/nifty-options";
-import { type GapKind, gapStats, tomorrowPlan } from "@/lib/nifty-scenarios";
+import { bestLongTrade, type GapKind, gapStats, tomorrowPlan } from "@/lib/nifty-scenarios";
 import { PlanPanel, ScenarioPanel, TradeSettingsBar, useTraderSettings } from "./CallPlanCard";
 import CandleChart, { type ChannelDraw } from "./CandleChart";
 
@@ -221,20 +221,29 @@ export default function NiftyChannels() {
       }))
     : [];
   const best = picked?.best ?? null;
-  const tomorrowLines = best
-    ? [
-        { key: "tt", from: nextX, price: best.target, label: `T ${fmt(best.target)}`, color: "var(--profit)", dash: true },
-        { key: "te", from: nextX, price: best.entry, label: `Buy ${fmt(best.entry)}`, color: "var(--accent)" },
-        { key: "ts", from: nextX, price: best.stop, label: `SL ${fmt(best.stop)}`, color: "var(--loss)", dash: true },
-      ]
-    : [];
+  // Buy / SL / Target lines, each labelled with the call's premium at that level.
+  const ce = (v: number | undefined) => (v === undefined ? "" : ` · CE ₹${v.toFixed(0)}`);
+  const tradeLines = (
+    t: { entry: number; stop: number; target: number; plan: { premium: number; premiumStop: number; premiumTarget: number } | null },
+    from: number,
+    tag: string,
+    buy: string,
+  ) => [
+    { key: `${tag}t`, from, price: t.target, label: `Target ${fmt(t.target)}${ce(t.plan?.premiumTarget)}`, color: "var(--profit)", dash: true },
+    { key: `${tag}e`, from, price: t.entry, label: `${buy} ${fmt(t.entry)}${ce(t.plan?.premium)}`, color: "var(--accent)" },
+    { key: `${tag}s`, from, price: t.stop, label: `SL ${fmt(t.stop)}${ce(t.plan?.premiumStop)}`, color: "var(--loss)", dash: true },
+  ];
+  const tomorrowLines = best ? tradeLines(best, nextX, "t", "Buy above") : [];
+  // Live, while waiting: the next likely trade from the current price, drawn as "if triggered".
+  const nextLive =
+    !sessionDone && !open && !today?.blocked
+      ? bestLongTrade(items.map(({ key, label, ch }) => ({ key, label, ch })), ltp, n, last.day, last.time, trader, vix, records).best
+      : null;
   const planLines = open
-    ? [
-        { key: "t", from: open.entryIndex - start, price: open.target, label: `T ${fmt(open.target)}`, color: "var(--profit)", dash: true },
-        { key: "e", from: open.entryIndex - start, price: open.entry, label: `Buy ${fmt(open.entry)}`, color: "var(--accent)" },
-        { key: "s", from: open.entryIndex - start, price: open.stop, label: `SL ${fmt(open.stop)}`, color: "var(--loss)", dash: true },
-      ]
-    : [];
+    ? tradeLines(open, open.entryIndex - start, "o", "Bought")
+    : nextLive
+      ? tradeLines(nextLive, n - start + (formingBar ? 1 : 0), "w", "If hit: Buy")
+      : [];
   const watch = items
     .flatMap((it) =>
       triggers(it.ch, last, n)
@@ -357,7 +366,7 @@ export default function NiftyChannels() {
                 onHide={() => setPanel(false)}
               />
             ) : panel ? (
-              <PlanPanel today={sessionDone && today ? { ...today, open: null, blocked: null } : today} dayLabel={sessionDone ? fmtDate(last.day).replace(/ \d{2,4}$/, "") : "Today"} nextSession={sessionDone} ltp={ltp} forming={formingBar?.time ?? null} labelOf={labelOf} watch={watch} preview={preview} onHide={() => setPanel(false)} />
+              <PlanPanel today={sessionDone && today ? { ...today, open: null, blocked: null } : today} dayLabel={sessionDone ? fmtDate(last.day).replace(/ \d{2,4}$/, "") : "Today"} nextSession={sessionDone} ltp={ltp} forming={formingBar?.time ?? null} labelOf={labelOf} watch={watch} preview={preview} next={nextLive ? { label: labelOf(nextLive.channel), setup: SETUP_LABEL[nextLive.setup], entry: nextLive.entry, stop: nextLive.stop, target: nextLive.target, plan: nextLive.plan } : null} onHide={() => setPanel(false)} />
             ) : (
               <button className="btn btn-sm" onClick={() => setPanel(true)}>
                 {open ? "▲ In a trade — show" : sessionDone ? "Show tomorrow's plan" : "Show trade plan"}

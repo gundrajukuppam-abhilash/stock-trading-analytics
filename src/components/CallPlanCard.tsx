@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { fmtDate } from "@/lib/format";
 import { SETUP_LABEL } from "@/lib/nifty-channels";
-import { DEFAULT_SETTINGS, type TraderSettings } from "@/lib/nifty-options";
+import { type CallPlan, DEFAULT_SETTINGS, type TraderSettings } from "@/lib/nifty-options";
 import type { DayPlan, PlannedTrade } from "@/lib/nifty-plan";
 import type { GapKind, GapStats, Scenario } from "@/lib/nifty-scenarios";
 
@@ -98,8 +98,10 @@ export function PlanPanel({
   labelOf,
   watch,
   preview,
+  next = null,
   onHide,
 }: {
+  next?: NextTrade | null;
   today: DayPlan | null;
   dayLabel: string;
   /** The session is over: the advice is for the next one. */
@@ -117,7 +119,7 @@ export function PlanPanel({
   return (
     <div style={box}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-        {open ? <Open t={open} ltp={ltp} labelOf={labelOf} /> : today?.blocked ? <Blocked text={today.blocked} /> : <Wait watch={watch} preview={preview} labelOf={labelOf} next={nextSession} />}
+        {open ? <Open t={open} ltp={ltp} labelOf={labelOf} /> : today?.blocked ? <Blocked text={today.blocked} /> : <Wait watch={watch} preview={preview} labelOf={labelOf} next={nextSession} trade={next} />}
         <button onClick={onHide} aria-label="Hide trade panel" style={{ alignSelf: "flex-start", background: "none", border: 0, color: "var(--text-2)", cursor: "pointer", fontSize: 14, lineHeight: 1 }}>
           ×
         </button>
@@ -173,7 +175,17 @@ function Blocked({ text }: { text: string }) {
   );
 }
 
-function Wait({ watch, preview, labelOf, next }: { watch: { channel: string; text: string }[]; preview: string | null; labelOf: (k: string) => string; next: boolean }) {
+/** The next likely long trade from the current price, if it triggers. */
+export interface NextTrade {
+  label: string;
+  setup: string;
+  entry: number;
+  stop: number;
+  target: number;
+  plan: CallPlan | null;
+}
+
+function Wait({ watch, preview, labelOf, next, trade }: { watch: { channel: string; text: string }[]; preview: string | null; labelOf: (k: string) => string; next: boolean; trade?: NextTrade | null }) {
   return (
     <div>
       <div style={{ fontWeight: 700, fontSize: 13 }}>{next ? "◆ Market closed — next session, wait for:" : "◆ WAIT — no call to buy now"}</div>
@@ -182,7 +194,22 @@ function Wait({ watch, preview, labelOf, next }: { watch: { channel: string; tex
           <strong>{labelOf(w.channel)}:</strong> {w.text}
         </div>
       ))}
-      {preview && <div className="muted">{preview}</div>}
+      {trade ? (
+        <div style={{ marginTop: 4 }}>
+          <div>
+            <strong>Next likely:</strong> {trade.label} {trade.setup.toLowerCase()} — buy above {pts(trade.entry)}
+            {trade.plan && ` (${trade.plan.lots} × ${trade.plan.strike} CE ≈ ₹${trade.plan.premium.toFixed(0)})`}
+          </div>
+          <div>
+            <span className="neg">SL {pts(trade.stop)}</span>
+            {trade.plan && <span className="neg"> (CE ≈ ₹{trade.plan.premiumStop.toFixed(0)}, risk {rs(trade.plan.risk)})</span>} ·{" "}
+            <span className="pos">Target {pts(trade.target)}</span>
+            {trade.plan && <span className="pos"> (CE ≈ ₹{trade.plan.premiumTarget.toFixed(0)})</span>}
+          </div>
+        </div>
+      ) : (
+        preview && <div className="muted">{preview}</div>
+      )}
     </div>
   );
 }

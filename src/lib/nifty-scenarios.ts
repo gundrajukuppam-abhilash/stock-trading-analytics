@@ -145,9 +145,39 @@ function candidates(c: ChannelInput, open: number, x: number): { trades: Omit<Sc
 }
 
 /**
- * Tomorrow's three scenarios. In each, the pick is the trade whose trigger is nearest the open among those
- * paying at least 1.5× the risk; ties go to the better reward-to-risk.
+ * The better long trade from a price: for every channel, the two long setups valued at candle `x`; the
+ * pick is the trigger nearest the price among trades paying at least 1.5× their risk, ties to the better
+ * reward-to-risk. `time` is when it would be taken (for the premium estimate).
  */
+export function bestLongTrade(
+  channels: ChannelInput[],
+  price: number,
+  x: number,
+  day: string,
+  time: string,
+  s: TraderSettings,
+  vix: number | null,
+  records: Partial<Record<string, SetupRecord[]>> | null,
+): { best: ScenarioTrade | null; others: ScenarioTrade[]; notes: string[] } {
+  const notes: string[] = [];
+  const all: ScenarioTrade[] = [];
+  for (const c of channels) {
+    const { trades, note } = candidates(c, price, x);
+    notes.push(note);
+    for (const t of trades) {
+      all.push({
+        ...t,
+        plan: planCall(s, t.entry, day, time, vix, t.risk, t.reward),
+        record: records?.[t.channel]?.find((r) => r.name === t.setup),
+      });
+    }
+  }
+  const good = all.filter((t) => t.reward >= MIN_REWARD_RISK * t.risk && t.plan && t.plan.lots > 0);
+  good.sort((a, b) => a.distance - b.distance || b.reward / b.risk - a.reward / a.risk);
+  return { best: good[0] ?? null, others: good.slice(1, 3), notes };
+}
+
+/** Tomorrow's three scenarios: the better long trade from a gap-up, flat and gap-down open. */
 export function tomorrowPlan(
   bars: Bar15[],
   channels: ChannelInput[],
@@ -165,24 +195,11 @@ export function tomorrowPlan(
     ["flat", last.close, stats.flat.share],
     ["down", last.close * (1 + stats.down.typical), stats.down.share],
   ];
-  const scenarios = opens.map(([kind, open, share]) => {
-    const notes: string[] = [];
-    const all: ScenarioTrade[] = [];
-    for (const c of channels) {
-      const { trades, note } = candidates(c, open, x);
-      notes.push(note);
-      for (const t of trades) {
-        all.push({
-          ...t,
-          plan: planCall({ ...s, premiumOverride: null }, t.entry, day, "09:30", vix, t.risk, t.reward),
-          record: records?.[t.channel]?.find((r) => r.name === t.setup),
-        });
-      }
-    }
-    const good = all.filter((t) => t.reward >= MIN_REWARD_RISK * t.risk && t.plan && t.plan.lots > 0);
-    good.sort((a, b) => a.distance - b.distance || b.reward / b.risk - a.reward / a.risk);
-    const best = good[0] ?? null;
-    return { kind, open, share, notes, best, others: good.slice(1, 3) };
-  });
+  const scenarios = opens.map(([kind, open, share]) => ({
+    kind,
+    open,
+    share,
+    ...bestLongTrade(channels, open, x, day, "09:30", { ...s, premiumOverride: null }, vix, records),
+  }));
   return { day, scenarios };
 }

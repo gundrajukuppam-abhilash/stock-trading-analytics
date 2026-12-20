@@ -38,7 +38,7 @@ export interface TradeMark {
   label: string;
 }
 
-/** A horizontal price line from candle `from` to the right edge, labelled at the edge. */
+/** A horizontal price line from candle `from` to the right edge, labelled on the line itself (every screen size). */
 export interface PriceLine {
   key: string;
   from: number;
@@ -195,7 +195,6 @@ export default function CandleChart({
   // Right-edge labels (moving-average ends and levels) are laid out together so they never overlap.
   const lastX = n - 1 + future;
   const sideLabels = [
-    ...lines.map((l) => ({ key: `p${l.key}`, text: l.label, color: l.color, y: y(l.price), strong: true })),
     // Channel lines are labelled with their value at the next candle.
     ...channels.flatMap((c) => {
       const d = c.m * (n - c.at);
@@ -213,6 +212,11 @@ export default function CandleChart({
   ]
     .filter((v): v is { key: string; text: string; color: string | null; y: number; strong: boolean } => v !== null)
     .sort((a, b) => a.y - b.y);
+  // Price-line labels sit just above their line, at its right end; close lines are spread apart.
+  const lineLabels = lines
+    .map((l) => ({ key: l.key, text: l.label, color: l.color, y: y(l.price) - 5 }))
+    .sort((a, b) => a.y - b.y);
+  for (let i = 1; i < lineLabels.length; i++) lineLabels[i].y = Math.max(lineLabels[i].y, lineLabels[i - 1].y + 13);
   for (let i = 1; i < sideLabels.length; i++) sideLabels[i].y = Math.max(sideLabels[i].y, sideLabels[i - 1].y + 13);
   const overflow = sideLabels.length ? sideLabels[sideLabels.length - 1].y - (M.top + plotH) : 0;
   if (overflow > 0) for (const l of sideLabels) l.y -= overflow;
@@ -301,6 +305,23 @@ export default function CandleChart({
           });
           return <path key={o.label} d={d} fill="none" stroke={o.color} strokeWidth={2} strokeLinejoin="round" />;
         })}
+        {lineLabels.map((l) => (
+          <text
+            key={`ll${l.key}`}
+            x={x(lastX) - 2}
+            y={l.y}
+            textAnchor="end"
+            fontSize={11}
+            fontWeight={700}
+            fill={l.color}
+            stroke="var(--surface)"
+            strokeWidth={3}
+            strokeLinejoin="round"
+            paintOrder="stroke"
+          >
+            {l.text}
+          </text>
+        ))}
         {right > 60 &&
           sideLabels.map((l) => (
             <text key={l.key} x={M.left + plotW + 6} y={l.y} dy="0.32em" fontSize={11} fontWeight={l.strong ? 600 : 400} fill={l.strong ? "var(--text)" : "var(--text-2)"}>
