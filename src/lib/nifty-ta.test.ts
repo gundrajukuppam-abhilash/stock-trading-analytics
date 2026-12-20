@@ -101,7 +101,8 @@ function series(n: number, seed = 3): DailyBar[] {
 }
 
 describe("pattern odds", () => {
-  const ctx = buildContext(series(1400));
+  const DAILY = series(1400);
+  const ctx = buildContext(DAILY);
   const dates = ctx.bars.map((b) => b.date);
 
   it("52-week high is the max close over the last 252 days", () => {
@@ -120,6 +121,26 @@ describe("pattern odds", () => {
     const r = setupOdds(ctx, { id: "all", group: "", label: "", test: () => true }, 5, b);
     expect(r.upShare).toBeCloseTo(b.upShare, 12);
     expect(r.verdict).toBe("same");
+  });
+
+  it("swing points are only used once they are confirmed (no look-ahead)", () => {
+    // Rebuilding with data cut at day i must give the same swings on day i as the full history.
+    for (const i of [400, 777, 1111]) {
+      const cut = buildContext(DAILY.slice(0, i + 1));
+      for (const key of ["hiLast", "hiPrev", "loLast", "loPrev"] as const) {
+        expect(cut.swings[key][i]).toBe(ctx.swings[key][i]);
+        expect(cut.weeklySwings[key][i]).toBe(ctx.weeklySwings[key][i]);
+      }
+      for (const s of SETUPS) expect(s.test(cut, i)).toBe(s.test(ctx, i));
+    }
+  });
+
+  it("price-action setups are flagged and indicator ones are not", () => {
+    const byId = Object.fromEntries(SETUPS.map((s) => [s.id, s]));
+    expect(byId.pa_hh_hl.priceAction).toBe(true);
+    expect(byId.candle_doji.priceAction).toBe(true);
+    expect(byId.above_both.priceAction).toBe(false);
+    expect(byId.rsi_strong.priceAction).toBe(false);
   });
 
   it("every setup runs and reports a verdict", () => {
