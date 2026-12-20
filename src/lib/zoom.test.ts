@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fullRange, isZoomed, panRange, pinchRange, resizeRange, sliceBounds, zoomRange } from "./zoom";
+import { Y_FULL, applyY, fullRange, isYZoomed, isZoomed, panRange, pinchRange, resizeRange, sliceBounds, yPan, yPinch, yZoom, zoomRange } from "./zoom";
 
 describe("zoom math", () => {
   const n = 101; // indices 0..100
@@ -45,5 +45,17 @@ describe("zoom math", () => {
     expect(resizeRange([80, 100], 101, 103)).toEqual([82, 102]); // right edge follows
     expect(resizeRange([10, 30], 101, 103)).toEqual([10, 30]); // elsewhere stays
     expect(resizeRange([10, 30], 101, 20)).toEqual([0, 19]); // shrinks to fit
+  });
+
+  it("vertical zoom stretches the price scale around the anchor", () => {
+    const v = yZoom(Y_FULL, 2, 0.5);
+    expect(v).toEqual({ a: 0.25, b: 0.75 });
+    expect(applyY(v, 100, 200)).toEqual([125, 175]);
+    expect(isYZoomed(v)).toBe(true);
+    expect(isYZoomed(Y_FULL)).toBe(false);
+    expect(yZoom(Y_FULL, 1000).b - yZoom(Y_FULL, 1000).a).toBeCloseTo(0.05); // capped
+    expect(yPan({ a: 0.25, b: 0.75 }, 0.5)).toEqual({ a: 0.5, b: 1 });
+    // fingers spread from 100 to 200 px around the middle: half the price range
+    expect(yPinch(Y_FULL, 100, 200, 0.5, 0.5)).toEqual({ a: 0.25, b: 0.75 });
   });
 });

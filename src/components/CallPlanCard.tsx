@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { fmtDate } from "@/lib/format";
-import { px, SETUP_LABEL } from "@/lib/nifty-channels";
+import { px } from "@/lib/nifty-channels";
 import { type CallPlan, DEFAULT_SETTINGS, type TraderSettings } from "@/lib/nifty-options";
 import type { DayPlan, PlannedTrade } from "@/lib/nifty-plan";
 import type { GapKind, GapStats, Scenario } from "@/lib/nifty-scenarios";
@@ -127,16 +127,43 @@ const box: React.CSSProperties = {
   boxShadow: "0 1px 3px rgba(0,0,0,.12)",
 };
 
-/** The live recommendation, drawn over the chart. */
+/** Entry / SL / Target as a tight grid: label, index level, call premium — numbers lined up. */
+function Levels({ entryLabel, entry, stop, target, plan }: { entryLabel: string; entry: number; stop: number; target: number; plan: CallPlan | null }) {
+  const ce = (v: number | undefined) => (v === undefined ? "" : `CE ₹${v.toFixed(0)}`);
+  const rows: [string, number, string, string][] = [
+    [entryLabel, entry, ce(plan?.premium), ""],
+    ["SL", stop, ce(plan?.premiumStop), "neg"],
+    ["Target", target, ce(plan?.premiumTarget), "pos"],
+  ];
+  return (
+    <div className="levels">
+      {rows.map(([k, v, c, cls]) => (
+        <div key={k} className={`levels-row ${cls}`}>
+          <span>{k}</span>
+          <strong>{pts(v)}</strong>
+          <span>{c}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const callTitle = (p: CallPlan | null, sym: string) =>
+  p && p.lots > 0 ? `▲ BUY ${p.lots} × ${sym} ${p.strike} CE · ${shortDate(p.expiry)}` : `▲ BUY ${sym} CE`;
+
+const HideBtn = ({ onHide }: { onHide: () => void }) => (
+  <button onClick={onHide} aria-label="Hide trade panel" style={{ alignSelf: "flex-start", background: "none", border: 0, color: "var(--text-2)", cursor: "pointer", fontSize: 14, lineHeight: 1 }}>
+    ×
+  </button>
+);
+
+/** The live call, drawn over the chart: just the numbers. */
 export function PlanPanel({
   today,
   dayLabel,
   nextSession,
   ltp,
   forming,
-  labelOf,
-  watch,
-  preview,
   next = null,
   ctx = NIFTY_CTX,
   onHide,
@@ -145,7 +172,7 @@ export function PlanPanel({
   next?: NextTrade | null;
   today: DayPlan | null;
   dayLabel: string;
-  /** The session is over: the advice is for the next one. */
+  /** The session is over: the call is for the next one. */
   nextSession: boolean;
   ltp: number;
   forming: string | null;
@@ -160,60 +187,41 @@ export function PlanPanel({
   return (
     <div style={box}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-        {open ? <Open t={open} ltp={ltp} labelOf={labelOf} ctx={ctx} /> : today?.blocked ? <Blocked text={today.blocked} /> : <Wait watch={watch} preview={preview} labelOf={labelOf} next={nextSession} trade={next} sym={ctx.sym} />}
-        <button onClick={onHide} aria-label="Hide trade panel" style={{ alignSelf: "flex-start", background: "none", border: 0, color: "var(--text-2)", cursor: "pointer", fontSize: 14, lineHeight: 1 }}>
-          ×
-        </button>
+        {open ? <Open t={open} ltp={ltp} ctx={ctx} /> : today?.blocked ? <Blocked /> : <Wait next={nextSession} trade={next} sym={ctx.sym} />}
+        <HideBtn onHide={onHide} />
       </div>
       {closed.length > 0 && (
         <div className="muted" style={{ marginTop: 4 }}>
           {dayLabel}: {closed.length} trade{closed.length > 1 ? "s" : ""} ·{" "}
-          <span className={net > 0 ? "pos" : net < 0 ? "neg" : ""}>
-            ≈ {signedRs(net)}
-          </span>
+          <span className={net > 0 ? "pos" : net < 0 ? "neg" : ""}>≈ {signedRs(net)}</span>
         </div>
       )}
       <div className="muted" style={{ marginTop: 4, fontSize: 11 }}>
-        {forming ? `Live · candle ${forming} forming · ` : ""}rules, not advice · premiums estimated
+        {forming ? `Live ${forming} · ` : ""}estimates · not advice
       </div>
     </div>
   );
 }
 
-function Open({ t, ltp, labelOf, ctx }: { t: PlannedTrade; ltp: number; labelOf: (k: string) => string; ctx: PanelCtx }) {
+function Open({ t, ltp, ctx }: { t: PlannedTrade; ltp: number; ctx: PanelCtx }) {
   const p = t.plan!;
   const now = (ltp - t.entry) * p.delta * (p.cost / p.premium);
   return (
     <div>
-      <div style={{ fontWeight: 700, color: "var(--profit)", fontSize: 13 }}>
-        ▲ BUY {p.lots} × {ctx.sym} {p.strike} CE · {shortDate(p.expiry)}
+      <div style={{ fontWeight: 700, color: "var(--profit)", fontSize: 13 }}>{callTitle(p, ctx.sym)}</div>
+      <Levels entryLabel="Bought" entry={t.entry} stop={t.stop} target={t.target} plan={p} />
+      <div className="levels-row" style={{ marginTop: 2 }}>
+        <span>Now</span>
+        <strong>{pts(ltp)}</strong>
+        <strong className={now > 0 ? "pos" : now < 0 ? "neg" : ""}>≈ {signedRs(now)}</strong>
       </div>
-      <div>
-        {SETUP_LABEL[t.name]} · {labelOf(t.channel)} · entry ≈ {pts(t.entry)}
-      </div>
-      <div>
-        <span className="neg">SL {pts(t.stop)}</span> · <span className="pos">Target {pts(t.target)}</span> · else exit {ctx.exit}
-      </div>
-      <div className="muted">
-        Premium ≈ ₹{p.premium.toFixed(0)} → SL ₹{p.premiumStop.toFixed(0)} / T ₹{p.premiumTarget.toFixed(0)} · risk {rs(p.risk)}
-      </div>
-      <div>
-        Now {pts(ltp)} ·{" "}
-        <strong className={now > 0 ? "pos" : now < 0 ? "neg" : ""}>
-          ≈ {signedRs(now)}
-        </strong>
-      </div>
+      <div className="muted">Exit by {ctx.exit}</div>
     </div>
   );
 }
 
-function Blocked({ text }: { text: string }) {
-  return (
-    <div>
-      <div style={{ fontWeight: 700, color: "var(--loss)", fontSize: 13 }}>■ NO NEW TRADES TODAY</div>
-      <div>{text}.</div>
-    </div>
-  );
+function Blocked() {
+  return <div style={{ fontWeight: 700, color: "var(--loss)", fontSize: 13 }}>■ No new trades today</div>;
 }
 
 /** The next likely long trade from the current price, if it triggers. */
@@ -226,53 +234,22 @@ export interface NextTrade {
   plan: CallPlan | null;
 }
 
-function Wait({
-  watch,
-  preview,
-  labelOf,
-  next,
-  trade,
-  sym,
-}: {
-  watch: { channel: string; text: string }[];
-  preview: string | null;
-  labelOf: (k: string) => string;
-  next: boolean;
-  trade?: NextTrade | null;
-  sym: string;
-}) {
+function Wait({ next, trade, sym }: { next: boolean; trade?: NextTrade | null; sym: string }) {
+  if (!trade) return <div style={{ fontWeight: 700, fontSize: 13 }}>◆ {next ? "Next session" : "Wait"} · no call yet</div>;
   return (
     <div>
-      <div style={{ fontWeight: 700, fontSize: 13 }}>{next ? "◆ Market closed — next session, wait for:" : "◆ WAIT — no call to buy now"}</div>
-      {watch.slice(0, 3).map((w) => (
-        <div key={w.channel + w.text}>
-          <strong>{labelOf(w.channel)}:</strong> {w.text}
-        </div>
-      ))}
-      {trade ? (
-        <div style={{ marginTop: 4 }}>
-          <div>
-            <strong>Next likely:</strong> {trade.label} {trade.setup.toLowerCase()} — buy above {pts(trade.entry)}
-            {trade.plan && trade.plan.lots > 0 && ` (${trade.plan.lots} × ${trade.plan.strike} CE ≈ ₹${trade.plan.premium.toFixed(0)})`}
-          </div>
-          <div>
-            <span className="neg">SL {pts(trade.stop)}</span>
-            {trade.plan && <span className="neg"> (CE ≈ ₹{trade.plan.premiumStop.toFixed(0)}, risk {rs(trade.plan.risk)})</span>} ·{" "}
-            <span className="pos">Target {pts(trade.target)}</span>
-            {trade.plan && <span className="pos"> (CE ≈ ₹{trade.plan.premiumTarget.toFixed(0)})</span>}
-          </div>
-          {noFit(trade.plan, sym) && <div className="muted">Calls: {noFit(trade.plan, sym)}.</div>}
-        </div>
-      ) : (
-        preview && <div className="muted">{preview}</div>
-      )}
+      <div style={{ fontWeight: 700, fontSize: 13 }}>
+        ◆ {next ? "Next session" : "Wait"} · {callTitle(trade.plan, sym).replace("▲ ", "")}
+      </div>
+      <Levels entryLabel="Buy above" entry={trade.entry} stop={trade.stop} target={trade.target} plan={trade.plan} />
+      {noFit(trade.plan, sym) && <div className="muted">{noFit(trade.plan, sym)}</div>}
     </div>
   );
 }
 
 const GAP_LABEL: Record<GapKind, string> = { up: "Gap up", flat: "Flat", down: "Gap down" };
 
-/** After the close: tomorrow's plan for a gap-up, flat or gap-down open. */
+/** After the close: tomorrow's call for a gap-up, flat or gap-down open. */
 export function ScenarioPanel({
   day,
   scenarios,
@@ -294,15 +271,13 @@ export function ScenarioPanel({
 }) {
   const sc = scenarios.find((x) => x.kind === pick)!;
   const pct = (v: number) => `${v >= 0 ? "+" : "−"}${Math.abs(v * 100).toFixed(2)}%`;
-  const sub = (k: GapKind) => (k === "up" ? `${pct(stats.up.typical)} · ${Math.round(stats.up.share * 100)}%` : k === "down" ? `${pct(stats.down.typical)} · ${Math.round(stats.down.share * 100)}%` : `±0.2% · ${Math.round(stats.flat.share * 100)}%`);
+  const sub = (k: GapKind) => (k === "up" ? pct(stats.up.typical) : k === "down" ? pct(stats.down.typical) : "±0.2%");
   const t = sc.best;
   return (
     <div style={box}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-        <div style={{ fontWeight: 700, fontSize: 13 }}>Plan for {fmtDate(day).replace(/ \d{2,4}$/, "")} · by how it opens</div>
-        <button onClick={onHide} aria-label="Hide trade panel" style={{ background: "none", border: 0, color: "var(--text-2)", cursor: "pointer", fontSize: 14, lineHeight: 1 }}>
-          ×
-        </button>
+        <div style={{ fontWeight: 700, fontSize: 13 }}>{shortDate(day)} · opens ≈ {pts(sc.open)}</div>
+        <HideBtn onHide={onHide} />
       </div>
       <div className="seg" role="tablist" aria-label="Opening scenario" style={{ margin: "6px 0", display: "flex" }}>
         {(["up", "flat", "down"] as GapKind[]).map((k) => (
@@ -315,52 +290,15 @@ export function ScenarioPanel({
           </button>
         ))}
       </div>
-      <div className="muted">
-        Opens ≈ {pts(sc.open)} · {GAP_LABEL[pick].toLowerCase()} days are {Math.round(sc.share * 100)}% of the last {stats.sessions} sessions
-      </div>
       {t ? (
-        <div style={{ marginTop: 4 }}>
-          <div style={{ fontWeight: 700, color: "var(--profit)", fontSize: 13 }}>
-            {t.plan && t.plan.lots > 0 ? `▲ Better trade: BUY ${t.plan.lots} × ${ctx.sym} ${t.plan.strike} CE · ${shortDate(t.plan.expiry)}` : `▲ Better trade: long ${ctx.sym}`}
-          </div>
-          {noFit(t.plan, ctx.sym) && <div className="muted">Calls: {noFit(t.plan, ctx.sym)}.</div>}
-          <div>
-            {SETUP_LABEL[t.setup]} on the {t.label} channel
-          </div>
-          <div>
-            <strong>When:</strong> {t.trigger}
-          </div>
-          <div>
-            Entry ≈ {pts(t.entry)} · <span className="neg">SL {pts(t.stop)}</span> · <span className="pos">T {pts(t.target)}</span> · else exit {ctx.exit}
-          </div>
-          <div className="muted">
-            {t.plan ? `Premium ≈ ₹${t.plan.premium.toFixed(0)} → SL ₹${t.plan.premiumStop.toFixed(0)} · risk ${rs(t.plan.risk)} · ` : ""}reward:risk {(t.reward / t.risk).toFixed(1)} on paper
-          </div>
-          {t.record && t.record.trades > 0 && (
-            <div className="muted">
-              Tested here: {t.record.trades} trades, {Math.round((t.record.wins / t.record.trades) * 100)}% gained, target reached {t.record.targets}×
-            </div>
-          )}
-          {sc.others.length > 0 && (
-            <div className="muted" style={{ marginTop: 2 }}>
-              Else: {sc.others.map((o) => `${o.label} ${SETUP_LABEL[o.setup].toLowerCase()} near ${pts(o.entry)}`).join(" · ")}
-            </div>
-          )}
-          {t.distance > 0 && <div className="muted">Not at the open — price must move ≈ {pts(t.distance, t.entry)} first. If it doesn&apos;t trigger, no trade.</div>}
+        <div>
+          <div style={{ fontWeight: 700, color: "var(--profit)", fontSize: 13 }}>{callTitle(t.plan, ctx.sym)}</div>
+          <Levels entryLabel="Buy above" entry={t.entry} stop={t.stop} target={t.target} plan={t.plan} />
+          {noFit(t.plan, ctx.sym) && <div className="muted">{noFit(t.plan, ctx.sym)}</div>}
         </div>
       ) : (
-        <div style={{ marginTop: 4 }}>
-          <strong>No call worth buying</strong> — no long setup pays 1.5× its risk from this open. Wait for the intraday channel to form.
-        </div>
+        <div style={{ fontWeight: 700 }}>No call</div>
       )}
-      <details style={{ marginTop: 4 }}>
-        <summary className="muted" style={{ cursor: "pointer" }}>
-          Where this open sits
-        </summary>
-        {sc.notes.map((n) => (
-          <div key={n}>· {n}</div>
-        ))}
-      </details>
       {lastDay && lastDay.trades > 0 && (
         <div className="muted" style={{ marginTop: 4 }}>
           {lastDay.label}: {lastDay.trades} trade{lastDay.trades > 1 ? "s" : ""} ·{" "}
@@ -368,7 +306,7 @@ export function ScenarioPanel({
         </div>
       )}
       <div className="muted" style={{ marginTop: 4, fontSize: 11 }}>
-        Scenarios, not a forecast · levels from the channels projected to {ctx.from} · rules, not advice · premiums estimated
+        Exit by {ctx.exit} · estimates · not advice
       </div>
     </div>
   );

@@ -129,9 +129,10 @@ export function SignalChart({
       hi = Math.max(hi, selected.stop, selected.target);
     }
     const pad = (hi - lo || hi * 0.01) * 0.06;
-    const step = niceStep((hi - lo + 2 * pad) / 5);
-    return [Math.floor((lo - pad) / step) * step, Math.ceil((hi + pad) / step) * step];
-  }, [visible, selected, selectedInView]);
+    [lo, hi] = zoom.applyY(lo - pad, hi + pad); // price (vertical) zoom
+    const step = niceStep((hi - lo) / 5);
+    return [Math.floor(lo / step) * step, Math.ceil(hi / step) * step];
+  }, [visible, selected, selectedInView, zoom.applyY]);
   const yTicks = useMemo(() => {
     const step = niceStep((domain[1] - domain[0]) / 5);
     const out: number[] = [];
@@ -148,7 +149,8 @@ export function SignalChart({
   if (!rows.length) return <div className="empty">No 15-minute candles to chart.</div>;
 
   return (
-    <ZoomFrame zoom={zoom} plotLeft={PLOT_LEFT} plotRight={PLOT_RIGHT}>
+    <>
+    <ZoomFrame zoom={zoom} plotLeft={PLOT_LEFT} plotRight={PLOT_RIGHT} plotTop={36} plotBottom={30} vertical>
       <ResponsiveContainer width="100%" height={height}>
         <ComposedChart data={visible} margin={{ top: 36, right: PLOT_RIGHT, bottom: 0, left: 8 }} barCategoryGap="20%">
           <CartesianGrid vertical={false} stroke="var(--grid)" />
@@ -204,13 +206,14 @@ export function SignalChart({
           <Line dataKey="exit" stroke="none" dot={<Marker kind="exit" />} activeDot={false} isAnimationActive={false} legendType="none" />
         </ComposedChart>
       </ResponsiveContainer>
-      <div className="legend" style={{ marginTop: 6, flexWrap: "wrap" }}>
-        <span><i style={{ background: "var(--profit)" }} />▲ Buy signal</span>
-        <span><i style={{ background: "var(--loss)" }} />▼ Sell signal</span>
-        <span>● Exit</span>
-        <span className="muted">Dashed: previous day high / low</span>
-      </div>
     </ZoomFrame>
+      <div className="legend" style={{ marginTop: 6, flexWrap: "wrap" }}>
+        <span className="pos">▲ Buy</span>
+        <span className="neg">▼ Sell</span>
+        <span>● Exit</span>
+        <span>┄ PDH / PDL</span>
+      </div>
+    </>
   );
 }
 
