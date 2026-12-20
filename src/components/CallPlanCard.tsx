@@ -169,7 +169,7 @@ export function PlanPanel({
   nextSession,
   ltp,
   forming,
-  next = null,
+  next = [],
   ctx = NIFTY_CTX,
   priced = "estimates",
   onHide,
@@ -177,7 +177,8 @@ export function PlanPanel({
   ctx?: PanelCtx;
   /** Where premiums come from: "estimates", or Kite's prices. */
   priced?: string;
-  next?: NextTrade | null;
+  /** The next CE and PE that could trigger, favoured side first. */
+  next?: NextTrade[];
   today: DayPlan | null;
   dayLabel: string;
   /** The session is over: the call is for the next one. */
@@ -195,7 +196,7 @@ export function PlanPanel({
   return (
     <div style={box}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-        {open ? <Open t={open} ltp={ltp} ctx={ctx} /> : today?.blocked ? <Blocked /> : <Wait next={nextSession} trade={next} sym={ctx.sym} />}
+        {open ? <Open t={open} ltp={ltp} ctx={ctx} /> : today?.blocked ? <Blocked /> : <Wait next={nextSession} trades={next} sym={ctx.sym} />}
         <HideBtn onHide={onHide} />
       </div>
       {closed.length > 0 && (
@@ -243,15 +244,29 @@ export interface NextTrade {
   plan: CallPlan | null;
 }
 
-function Wait({ next, trade, sym }: { next: boolean; trade?: NextTrade | null; sym: string }) {
-  if (!trade) return <div style={{ fontWeight: 700, fontSize: 13 }}>◆ {next ? "Next session" : "Wait"} · no call yet</div>;
+/** Reward to risk from the chart levels, as "1:1.8". */
+const rr = (t: { entry: number; stop: number; target: number }) => `1:${(Math.abs(t.target - t.entry) / Math.abs(t.entry - t.stop)).toFixed(1)}`;
+
+/** One call: BUY CE / PE title and its levels. */
+function Call({ t, sym, first }: { t: { side: Side; entry: number; stop: number; target: number; plan: CallPlan | null }; sym: string; first: boolean }) {
+  return (
+    <div style={first ? undefined : { marginTop: 6, paddingTop: 6, borderTop: "1px solid var(--border)" }}>
+      <div style={{ fontWeight: 700, color: sideColor(t.side), fontSize: 13 }}>
+        {callTitle(t.plan, sym, t.side)} <span className="muted" style={{ fontWeight: 400 }}>· R:R {rr(t)}</span>
+      </div>
+      <Levels entryLabel={buyAt(t.side)} entry={t.entry} stop={t.stop} target={t.target} plan={t.plan} />
+      {noFit(t.plan, sym) && <div className="muted">{noFit(t.plan, sym)}</div>}
+    </div>
+  );
+}
+
+function Wait({ next, trades, sym }: { next: boolean; trades: NextTrade[]; sym: string }) {
   return (
     <div>
-      <div style={{ fontWeight: 700, fontSize: 13 }}>
-        ◆ {next ? "Next session" : "Wait"} · {callTitle(trade.plan, sym, trade.side).slice(2)}
-      </div>
-      <Levels entryLabel={buyAt(trade.side)} entry={trade.entry} stop={trade.stop} target={trade.target} plan={trade.plan} />
-      {noFit(trade.plan, sym) && <div className="muted">{noFit(trade.plan, sym)}</div>}
+      <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 2 }}>◆ {next ? "Next session" : "Wait"}{trades.length ? " · whichever triggers" : " · no call yet"}</div>
+      {trades.map((t, k) => (
+        <Call key={t.side} t={t} sym={sym} first={k === 0} />
+      ))}
     </div>
   );
 }
@@ -283,7 +298,6 @@ export function ScenarioPanel({
   const sc = scenarios.find((x) => x.kind === pick)!;
   const pct = (v: number) => `${v >= 0 ? "+" : "−"}${Math.abs(v * 100).toFixed(2)}%`;
   const sub = (k: GapKind) => (k === "up" ? pct(stats.up.typical) : k === "down" ? pct(stats.down.typical) : "±0.2%");
-  const t = sc.best;
   return (
     <div style={box}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
@@ -301,12 +315,8 @@ export function ScenarioPanel({
           </button>
         ))}
       </div>
-      {t ? (
-        <div>
-          <div style={{ fontWeight: 700, color: sideColor(t.side), fontSize: 13 }}>{callTitle(t.plan, ctx.sym, t.side)}</div>
-          <Levels entryLabel={buyAt(t.side)} entry={t.entry} stop={t.stop} target={t.target} plan={t.plan} />
-          {noFit(t.plan, ctx.sym) && <div className="muted">{noFit(t.plan, ctx.sym)}</div>}
-        </div>
+      {sc.calls.length ? (
+        sc.calls.map((t, k) => <Call key={t.side} t={t} sym={ctx.sym} first={k === 0} />)
       ) : (
         <div style={{ fontWeight: 700 }}>No call</div>
       )}

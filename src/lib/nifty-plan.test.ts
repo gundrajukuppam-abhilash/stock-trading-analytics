@@ -27,7 +27,7 @@ describe("day replay", () => {
     const bars = day("2026-12-01", { 3: BREAK, 4: [1115, 1118, 1112, 1116], 5: [1116, 1205, 1110, 1190], 6: [1190, 1192, 1185, 1188] });
     for (let k = 7; k < 25; k++) bars[k] = { ...bars[k], open: 1188, high: 1190, low: 1186, close: 1188 };
     const d = playDay(bars, "2026-12-01", bars.length - 1, sources, s, null);
-    expect(d.trades[0]).toMatchObject({ side: "up", entryIndex: 3, entry: 1115, result: "target", exitIndex: 5, exitPrice: 1173 }); // 2R: risk 29
+    expect(d.trades[0]).toMatchObject({ side: "up", entryIndex: 3, entry: 1115, result: "target", exitIndex: 5, exitPrice: 1200 });
     expect(d.trades[0].plan!.right).toBe("CE");
     // The red candle under the top after it is a top rejection: a PE.
     expect(d.trades[1]).toMatchObject({ side: "down", name: "TOP REJECTION", entryIndex: 6 });
@@ -41,9 +41,15 @@ describe("day replay", () => {
     const bars = day("2026-12-01", { 2: [1110, 1112, 1108, 1110], 3: [1108, 1109, 1080, 1085], 4: [1085, 1088, 1060, 1062], 5: [1062, 1064, 995, 1005] });
     for (let k = 6; k < 25; k++) bars[k] = { ...bars[k], open: 1005, high: 1007, low: 1003, close: 1005 };
     const d = playDay(bars, "2026-12-01", bars.length - 1, sources, s, null);
-    expect(d.trades[0]).toMatchObject({ side: "down", name: "MIDDLE BREAK DOWN", entryIndex: 3, entry: 1085, result: "target", exitPrice: 1027, points: 58 }); // 2R, short of the bottom
+    expect(d.trades[0]).toMatchObject({ side: "down", name: "MIDDLE BREAK DOWN", entryIndex: 3, entry: 1085, result: "target", exitPrice: 1000, points: 85 });
     expect(d.trades[0].plan!.right).toBe("PE");
     expect(d.trades[0].rupees).toBeGreaterThan(0);
+  });
+
+  it("skips a setup whose R:R from the lines is 1:1 or worse", () => {
+    // Breaks the middle but closes at 1180: 20 points to the top against a 94-point stop.
+    const bars = day("2026-12-01", { 3: [1092, 1185, 1091, 1180] }, 8);
+    expect(playDay(bars, "2026-12-01", bars.length - 1, sources, s, null).trades).toHaveLength(0);
   });
 
   it("keeps the trade open while the session is still running", () => {

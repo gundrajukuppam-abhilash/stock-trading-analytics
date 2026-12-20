@@ -81,6 +81,8 @@ export interface Scenario {
   notes: string[];
   best: ScenarioTrade | null;
   others: ScenarioTrade[];
+  /** The best CE and the best PE from this open, favoured side first: either can trigger. */
+  calls: ScenarioTrade[];
 }
 
 export { MIN_REWARD_RISK } from "./nifty-plan";
@@ -228,7 +230,7 @@ export function bestTrade(
       });
     }
   }
-  const paying = all.filter((t) => t.reward >= MIN_REWARD_RISK * t.risk);
+  const paying = all.filter((t) => t.reward > MIN_REWARD_RISK * t.risk);
   // Prefer trades a lot of which fits the limits; if none does, still show the levels (the plan says why it doesn't fit).
   const fits = paying.filter((t) => !t.plan || t.plan.lots > 0);
   const good = fits.length || !opt || !paying.some((t) => t.plan) ? fits : paying;
@@ -239,7 +241,30 @@ export function bestTrade(
 /** @deprecated use bestTrade (it now covers PE too). */
 export const bestLongTrade = bestTrade;
 
-/** Tomorrow's three scenarios: the best option buy from a gap-up, flat and gap-down open. */
+/**
+ * The best CE and the best PE from a price, each its side's nearest trigger. The side price action favours
+ * comes first; the other is shown too, since either can trigger.
+ */
+export function bothCalls(
+  channels: ChannelInput[],
+  price: number,
+  x: number,
+  day: string,
+  time: string,
+  s: TraderSettings,
+  vix: number | null,
+  records: Partial<Record<string, SetupRecord[]>> | null,
+  f: Frame = NIFTY_15M,
+  opt: OptionSpec | null = NIFTY_OPTIONS,
+  favoured: Side | null = null,
+): ScenarioTrade[] {
+  const pick = (side: Side) => bestTrade(channels, price, x, day, time, s, vix, records, f, opt, side).best;
+  const out = [pick("up"), pick("down")].filter((t): t is ScenarioTrade => t !== null);
+  if (!favoured) return out.sort((a, b) => a.distance - b.distance);
+  return favoured === "down" ? out.reverse() : out;
+}
+
+/** Tomorrow's three scenarios: the best CE and PE from a gap-up, flat and gap-down open. */
 export function tomorrowPlan(
   bars: Bar15[],
   channels: ChannelInput[],
@@ -260,11 +285,10 @@ export function tomorrowPlan(
     ["flat", last.close, stats.flat.share],
     ["down", last.close * (1 + stats.down.typical), stats.down.share],
   ];
-  const scenarios = opens.map(([kind, open, share]) => ({
-    kind,
-    open,
-    share,
-    ...bestTrade(channels, open, x, day, f.tradeFrom, { ...s, premiumOverride: null }, vix, records, f, opt, side),
-  }));
+  const scenarios = opens.map(([kind, open, share]) => {
+    const sz = { ...s, premiumOverride: null };
+    const calls = bothCalls(channels, open, x, day, f.tradeFrom, sz, vix, records, f, opt, side);
+    return { kind, open, share, ...bestTrade(channels, open, x, day, f.tradeFrom, sz, vix, records, f, opt), calls, best: calls[0] ?? null };
+  });
   return { day, scenarios };
 }
