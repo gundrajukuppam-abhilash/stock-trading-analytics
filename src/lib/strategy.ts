@@ -12,6 +12,10 @@ import type { Trade } from "./types";
  *  15-min  → entry trigger, in the direction of the bias:
  *            - "pdhl_breakout": a candle closes through PDH (long) / PDL (short)
  *            - "inside_bar":    a candle closes beyond the mother bar of an inside-bar pair
+ *            - "pdhl_trap":     failed break: price trades through PDL (PDH), then a candle closes back
+ *                               inside, in the bias direction (a long after a PDL sweep, a short after a PDH one)
+ *            - "orb":           first close beyond the opening range (09:15–09:30 high/low), up to 11:30;
+ *                               on a gap open this is the gap rule (first range decides go or fill)
  *            Stop at the signal candle's extreme (or a fixed %), target = R multiple.
  *            Positions are squared off intraday.
  *
@@ -22,7 +26,7 @@ import type { Trade } from "./types";
 export type Bias = "bull" | "bear" | "neutral";
 
 export interface StrategyConfig {
-  entry: "pdhl_breakout" | "inside_bar";
+  entry: "pdhl_breakout" | "inside_bar" | "pdhl_trap" | "orb";
   useWeeklyBias: boolean;
   useDailyBias: boolean;
   direction: "both" | "long" | "short";
@@ -197,6 +201,31 @@ export function simulate(symbol: string, daily: Candle[], m15: Candle[], cfg: St
         } else if (shortOk && prevClose >= c0.pdl && c.close < c0.pdl) {
           signal = { dir: "SHORT", stop: c.high, text: `15m close below PDL ${fmt(c0.pdl)}` };
         }
+      } else if (cfg.entry === "pdhl_trap") {
+        const prevClose = j > 0 ? candles[j - 1].close : c.open;
+        const sofar = candles.slice(0, j + 1);
+        const recent = candles.slice(Math.max(0, j - 2), j + 1);
+        const dayLow = Math.min(...sofar.map((x) => x.low));
+        const dayHigh = Math.max(...sofar.map((x) => x.high));
+        if (longOk && dayLow < c0.pdl && c.close > c0.pdl && c.close > c.open && (prevClose <= c0.pdl || c.low < c0.pdl)) {
+          signal = { dir: "LONG", stop: Math.min(...recent.map((x) => x.low)), text: `Failed breakdown: swept PDL ${fmt(c0.pdl)} to ${fmt(dayLow)}, closed back above` };
+        } else if (shortOk && dayHigh > c0.pdh && c.close < c0.pdh && c.close < c.open && (prevClose >= c0.pdh || c.high > c0.pdh)) {
+          signal = { dir: "SHORT", stop: Math.max(...recent.map((x) => x.high)), text: `Failed breakout: swept PDH ${fmt(c0.pdh)} to ${fmt(dayHigh)}, closed back below` };
+        }
+      } else if (cfg.entry === "orb") {
+        const range = candles.filter((x) => istTime(x.time) < ORB_END);
+        if (range.length && j >= range.length && t <= ORB_UNTIL) {
+          const orh = Math.max(...range.map((x) => x.high));
+          const orl = Math.min(...range.map((x) => x.low));
+          const mid = (orh + orl) / 2;
+          const prevClose = candles[j - 1].close;
+          const gap = candles[0].open > c0.pdh ? "Gap-up day: " : candles[0].open < c0.pdl ? "Gap-down day: " : "";
+          if (longOk && prevClose <= orh && c.close > orh && c.close > c.open) {
+            signal = { dir: "LONG", stop: Math.min(c.low, mid), text: `${gap}opening range break above ${fmt(orh)}` };
+          } else if (shortOk && prevClose >= orl && c.close < orl && c.close < c.open) {
+            signal = { dir: "SHORT", stop: Math.max(c.high, mid), text: `${gap}opening range break below ${fmt(orl)}` };
+          }
+        }
       } else if (j >= 2) {
         const mother = candles[j - 2];
         const inside = candles[j - 1];
@@ -254,6 +283,9 @@ function close(t: AlgoTrade, time: string, price: number, reason: NonNullable<Al
   t.pnl = round((t.direction === "LONG" ? price - t.entryPrice : t.entryPrice - price) * t.quantity);
 }
 
+/** The opening range is the candles before 09:30; its breaks count until 11:30. */
+const ORB_END = "09:30";
+const ORB_UNTIL = "11:30";
 const round = (n: number) => Math.round(n * 100) / 100;
 const fmt = (n: number) => n.toFixed(2);
 

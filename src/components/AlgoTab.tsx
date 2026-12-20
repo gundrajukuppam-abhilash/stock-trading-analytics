@@ -123,6 +123,8 @@ function StrategyForm({
             <select value={cfg.entry} onChange={(e) => set("entry", e.target.value as StrategyConfig["entry"])}>
               <option value="pdhl_breakout">Close through PDH / PDL</option>
               <option value="inside_bar">Inside-bar breakout</option>
+              <option value="pdhl_trap">Failed break of PDH / PDL (trap)</option>
+              <option value="orb">Opening range breakout</option>
             </select>
           </Field>
           <Field label="Direction">

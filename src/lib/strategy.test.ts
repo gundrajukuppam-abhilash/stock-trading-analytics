@@ -125,3 +125,28 @@ describe("backtest on synthetic data", () => {
     expect(stats.summary.grossPnl).toBeCloseTo(a.reduce((s, t) => s + (t.pnl ?? 0), 0), 0);
   });
 });
+
+describe("trap and opening range entries", () => {
+  // Bullish context on Mon 2026-03-16: PDH 113, PDL 110 (Fri 13th).
+  it("buys a failed breakdown of PDL", () => {
+    const m15 = [
+      c("2026-03-16", "09:15", 111, 111.5, 110.2, 110.5),
+      c("2026-03-16", "09:30", 110.5, 110.6, 109.2, 109.5), // below PDL 110
+      c("2026-03-16", "09:45", 109.5, 110.9, 109.4, 110.8), // green close back above
+      c("2026-03-16", "10:00", 110.8, 111, 110.7, 110.9),
+    ];
+    const trades = simulate("X", bullishDaily, m15, cfg({ entry: "pdhl_trap" }));
+    expect(trades[0]).toMatchObject({ direction: "LONG", entryPrice: 110.8, stop: 109.2 });
+    expect(trades[0].signal).toMatch(/Failed breakdown/);
+  });
+  it("buys the first close above the opening range", () => {
+    const m15 = [
+      c("2026-03-16", "09:15", 112.5, 113.2, 112.2, 113),
+      c("2026-03-16", "09:30", 113, 113.6, 112.9, 113.5), // above OR high 113.2
+      c("2026-03-16", "09:45", 113.5, 113.7, 113.4, 113.6),
+    ];
+    const trades = simulate("X", bullishDaily, m15, cfg({ entry: "orb" }));
+    expect(trades[0]).toMatchObject({ direction: "LONG", entryPrice: 113.5 });
+    expect(trades[0].signal).toMatch(/opening range break above 113.20/);
+  });
+});

@@ -204,3 +204,29 @@ export function planCall(
     premiumT1: indexT1 !== undefined ? at(indexT1) : undefined,
   };
 }
+
+/** No new buys after this time when the contract has about a session or less left. */
+export const LATE_CUTOFF = "13:30";
+/** Minutes a trade is assumed to take to reach T1, for the time-decay check. */
+export const DECAY_MINUTES = 60;
+
+const addMinutes = (hhmm: string, m: number) => {
+  const t = Math.min(15 * 60 + 30, minOf(hhmm) + m);
+  return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
+};
+
+/**
+ * Option-buyer checks, beyond direction: a reason not to buy, or null. Too late in a contract with about a
+ * session left (theta is steepest then); or T1 wouldn't pay once an hour of time decay is taken out.
+ * `vol` is annualised percent (India VIX / implied vol); without it the decay check is skipped.
+ */
+export function buyerBlock(plan: CallPlan, spot: number, t1Move: number, day: string, time: string, vol: number | null): string | null {
+  const years = yearsTo(plan.expiry, day, time);
+  if (years < 1.5 / 252 && time > LATE_CUTOFF) return `after ${LATE_CUTOFF} with expiry close: time decay too fast`;
+  if (!vol) return null;
+  const v = vol / 100;
+  const dir = plan.right === "CE" ? 1 : -1;
+  const now = optionPrice(plan.right, spot, plan.strike, years, v).price;
+  const later = optionPrice(plan.right, spot + dir * t1Move, plan.strike, yearsTo(plan.expiry, day, addMinutes(time, DECAY_MINUTES)), v).price;
+  return later - now <= 0 ? "time decay eats the move to T1" : null;
+}

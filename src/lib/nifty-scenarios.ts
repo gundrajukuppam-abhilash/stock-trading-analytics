@@ -4,8 +4,9 @@
  * rejection, PE on a middle-line break down or top rejection. Levels are where a trigger would happen, not a forecast of where Nifty goes.
  */
 import { type Bar15, type Channel, candleOf, type Frame, lineAt, MAX_RISK, MIN_RISK, NIFTY_15M, px, type SetupName, type SetupRecord, touchFor } from "./nifty-channels";
+import type { GradeResult } from "./signal-grade";
 import { avgDailyRange, type DayRange, MIN_REWARD_RISK, type Side, targets } from "./nifty-plan";
-import { type CallPlan, NIFTY_OPTIONS, type OptionRight, type OptionSpec, planCall, type TraderSettings } from "./nifty-options";
+import { buyerBlock, type CallPlan, NIFTY_OPTIONS, type OptionRight, type OptionSpec, planCall, type TraderSettings } from "./nifty-options";
 
 export type GapKind = "up" | "flat" | "down";
 export const GAP_THRESHOLD = 0.002;
@@ -74,6 +75,8 @@ export interface ScenarioTrade {
   reward: number;
   plan: CallPlan | null;
   record?: SetupRecord;
+  /** A/B/C grade, filled in by the page. */
+  grade?: GradeResult | null;
 }
 
 export interface Scenario {
@@ -238,7 +241,8 @@ export function bestTrade(
       });
     }
   }
-  const paying = all.filter((t) => t.reward > MIN_REWARD_RISK * t.risk);
+  // Option-buyer checks: skip a call that time decay would eat before T1, or one too late in the contract.
+  const paying = all.filter((t) => t.reward > MIN_REWARD_RISK * t.risk && !(t.plan && buyerBlock(t.plan, t.entry, Math.abs(t.t1 - t.entry), day, time, vix)));
   // Prefer trades a lot of which fits the limits; if none does, still show the levels (the plan says why it doesn't fit).
   const fits = paying.filter((t) => !t.plan || t.plan.lots > 0);
   const good = fits.length || !opt || !paying.some((t) => t.plan) ? fits : paying;

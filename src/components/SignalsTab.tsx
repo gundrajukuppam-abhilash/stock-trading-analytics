@@ -6,6 +6,7 @@ import { SCAN_UNIVERSE, type UniverseItem, shortSymbol } from "@/lib/nifty50";
 import { type EntryMode, type ScanResult, type SetupState, marketIsOpen, scanRank, scanSymbol } from "@/lib/signals";
 import { type AlgoTrade, type Bias, DEFAULT_CONFIG, type StrategyConfig } from "@/lib/strategy";
 import { SignalChart } from "./SignalChart";
+import { AlertButton, useAlerts } from "./alerts";
 
 const BATCH = 6;
 const REFRESH_MS = 15 * 60_000;
@@ -30,13 +31,14 @@ export default function SignalsTab({ demo }: { demo: boolean }) {
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [fatal, setFatal] = useState<string | null>(null);
   const [scannedAt, setScannedAt] = useState<Date | null>(null);
-  const [mode, setMode] = useState<EntryMode>("both");
+  const [mode, setMode] = useState<EntryMode>("all");
   const [cfg, setCfg] = useState<StrategyConfig>(DEFAULT_CONFIG);
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
   const [auto, setAuto] = useState(true);
   const [selected, setSelected] = useState<string | null>(null);
   const runId = useRef(0);
+  const alerts = useAlerts();
 
   const scan = useCallback(async () => {
     const id = ++runId.current;
@@ -102,6 +104,26 @@ export default function SignalsTab({ demo }: { demo: boolean }) {
     return out;
   }, [series, cfg, mode]);
 
+  // Alerts: a new Buy CE / Buy PE today, and its target or stop, on any of the 50 stocks or the index.
+  useEffect(() => {
+    if (!alerts.on || demo) return;
+    for (const r of results.values()) {
+      if (!r.live) continue;
+      const name = shortSymbol(r.symbol);
+      for (const t of r.trades) {
+        if (t.date !== r.sessionDate) continue;
+        const right = t.direction === "LONG" ? "CE" : "PE";
+        const id = `scan-${r.symbol}-${t.entryTime}`;
+        // Only fresh events (the last 45 minutes), so turning alerts on mid-day doesn't replay the morning.
+        const fresh = (iso?: string) => !!iso && Date.now() - Date.parse(iso) < 45 * 60_000;
+        if (fresh(t.entryTime)) alerts.notify(`${id}-in`, `BUY ${name} ${right}`, `${t.signal} · entry ${fmtPx(t.entryPrice)} · SL ${fmtPx(t.stop)} · target ${fmtPx(t.target)}`);
+        if ((t.exitReason === "target" || t.exitReason === "stop") && fresh(t.exitTime))
+          alerts.notify(`${id}-out`, `${t.exitReason === "target" ? "Target hit" : "SL hit"} · ${name} ${right}`, `Exit at ${fmtPx(t.exitPrice ?? 0)}`);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [results, alerts.on, demo]);
+
   const rows = useMemo(() => {
     const q = query.trim().toUpperCase();
     return SCAN_UNIVERSE.filter((u) => !u.isIndex)
@@ -143,9 +165,12 @@ export default function SignalsTab({ demo }: { demo: boolean }) {
           <label className="check">
             Entry
             <select value={mode} onChange={(e) => setMode(e.target.value as EntryMode)}>
+              <option value="all">All setups</option>
               <option value="both">PDH/PDL + inside bar</option>
               <option value="pdhl_breakout">PDH/PDL</option>
               <option value="inside_bar">Inside bar</option>
+              <option value="pdhl_trap">PDH/PDL trap</option>
+              <option value="orb">Opening range</option>
             </select>
           </label>
           <label className="check">
@@ -170,6 +195,7 @@ export default function SignalsTab({ demo }: { demo: boolean }) {
               <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} /> Auto 15m
             </label>
           )}
+          {!demo && <AlertButton {...alerts} />}
           <button className="btn btn-primary btn-sm" onClick={scan} disabled={!!progress}>
             {progress ? `Scanning ${progress.done}/${progress.total}…` : "Scan now"}
           </button>
