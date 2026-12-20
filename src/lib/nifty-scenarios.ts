@@ -77,6 +77,8 @@ export interface ScenarioTrade {
   record?: SetupRecord;
   /** A/B/C grade, filled in by the page. */
   grade?: GradeResult | null;
+  /** One-line reason, filled in by the page. */
+  why?: string;
 }
 
 export interface Scenario {
