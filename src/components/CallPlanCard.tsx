@@ -171,9 +171,12 @@ export function PlanPanel({
   forming,
   next = null,
   ctx = NIFTY_CTX,
+  priced = "estimates",
   onHide,
 }: {
   ctx?: PanelCtx;
+  /** Where premiums come from: "estimates", or Kite's prices. */
+  priced?: string;
   next?: NextTrade | null;
   today: DayPlan | null;
   dayLabel: string;
@@ -202,7 +205,7 @@ export function PlanPanel({
         </div>
       )}
       <div className="muted" style={{ marginTop: 4, fontSize: 11 }}>
-        {forming ? `Live ${forming} · ` : ""}estimates · not advice
+        {forming ? `Live ${forming} · ` : ""}{priced} · not advice
       </div>
     </div>
   );
@@ -264,9 +267,11 @@ export function ScenarioPanel({
   onPick,
   lastDay,
   ctx = NIFTY_CTX,
+  priced = "estimates",
   onHide,
 }: {
   ctx?: PanelCtx;
+  priced?: string;
   day: string;
   scenarios: Scenario[];
   stats: GapStats;
@@ -312,7 +317,7 @@ export function ScenarioPanel({
         </div>
       )}
       <div className="muted" style={{ marginTop: 4, fontSize: 11 }}>
-        Exit by {ctx.exit} · estimates · not advice
+        Exit by {ctx.exit} · {priced} · not advice
       </div>
     </div>
   );

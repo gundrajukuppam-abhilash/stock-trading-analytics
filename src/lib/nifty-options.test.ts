@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { callPrice, putPrice, DEFAULT_SETTINGS, nextExpiry, planCall, yearsTo } from "./nifty-options";
+import { callPrice, impliedVol, putPrice, DEFAULT_SETTINGS, nextExpiry, planCall, yearsTo } from "./nifty-options";
 
 describe("call pricing", () => {
   it("at the money is about 0.4 × spot × σ√T, with delta a little over 0.5", () => {
@@ -18,15 +18,32 @@ describe("call pricing", () => {
 });
 
 describe("expiry", () => {
-  it("is the next Tuesday at least 2 days away", () => {
+  it("is the current week's Tuesday, except on expiry day", () => {
     expect(nextExpiry("2026-12-18")).toBe("2026-12-22"); // Friday → Tuesday
     expect(nextExpiry("2026-12-20")).toBe("2026-12-22"); // Sunday → Tuesday
-    expect(nextExpiry("2026-12-21")).toBe("2026-12-29"); // Monday: skip the 1-day expiry
+    expect(nextExpiry("2026-12-21")).toBe("2026-12-22"); // Monday → tomorrow's weekly
     expect(nextExpiry("2026-12-22")).toBe("2026-12-29"); // expiry day itself is skipped
   });
 
-  it("measures time to 15:30 IST on expiry day", () => {
-    expect(yearsTo("2026-12-22", "2026-12-22", "09:30") * 365 * 24).toBeCloseTo(6, 6);
+  it("counts trading time only: weekends and closed hours don't decay", () => {
+    expect(yearsTo("2026-12-22", "2026-12-22", "09:15") * 252).toBeCloseTo(1, 6);
+    expect(yearsTo("2026-12-22", "2026-12-18", "15:30") * 252).toBeCloseTo(2, 6); // Fri close → Mon, Tue
+    expect(yearsTo("2026-12-22", "2026-12-20", "12:00") * 252).toBeCloseTo(2, 6); // Sunday
+  });
+});
+
+describe("against Kite closing prices, 18 Dec 2026", () => {
+  // Nifty 25,728.55, India VIX 13.39. Kite: 22 Dec 25850 CE 72.2; 29 Dec 25850 CE 169.05.
+  it("lands near the market price", () => {
+    const w = callPrice(25728.55, 25850, yearsTo("2026-12-22", "2026-12-18", "15:30"), 0.1339).price;
+    const m = callPrice(25728.55, 25850, yearsTo("2026-12-29", "2026-12-18", "15:30"), 0.1339).price;
+    expect(Math.abs(w - 72.2) / 72.2).toBeLessThan(0.15);
+    expect(Math.abs(m - 169.05) / 169.05).toBeLessThan(0.15);
+  });
+  it("recovers the volatility from a premium", () => {
+    const T = yearsTo("2026-12-22", "2026-12-18", "15:30");
+    const iv = impliedVol("CE", 72.2, 25728.55, 25850, T)!;
+    expect(callPrice(25728.55, 25850, T, iv).price).toBeCloseTo(72.2, 2);
   });
 });
 

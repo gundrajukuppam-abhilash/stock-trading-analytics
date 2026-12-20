@@ -17,8 +17,6 @@ import {
 } from "@/lib/nifty-stats";
 import { ReturnHistogram, YearlySigma } from "./charts";
 import NiftyChannels from "./NiftyChannels";
-import PatternOutlook from "./NiftyOutlook";
-import PriceAction from "./NiftyPriceAction";
 
 const KINDS: PeriodKind[] = ["day", "week", "month"];
 const BUCKET_WIDTH: Record<PeriodKind, number> = { day: 0.005, week: 0.01, month: 0.02 };
@@ -42,12 +40,10 @@ function when(m: Move, kind: PeriodKind): string {
   return `Week of ${fmtDate(m.start)}`;
 }
 
-type Section = "moves" | "price" | "channels" | "outlook";
+type Section = "moves" | "channels";
 const SECTIONS: [Section, string][] = [
   ["moves", "Moves & σ"],
-  ["price", "Price action"],
   ["channels", "Channels · stocks"],
-  ["outlook", "Pattern outlook"],
 ];
 
 export default function NiftyTab() {
@@ -93,9 +89,7 @@ export default function NiftyTab() {
         ))}
       </div>
       {section === "moves" && <MovesSection bars={bars} />}
-      {section === "price" && <PriceAction bars={bars} />}
       {section === "channels" && <NiftyChannels />}
-      {section === "outlook" && <PatternOutlook bars={bars} />}
     </div>
   );
 }

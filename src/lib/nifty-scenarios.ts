@@ -4,6 +4,7 @@
  * rejection, PE on a middle-line break down or top rejection. Levels are where a trigger would happen, not a forecast of where Nifty goes.
  */
 import { type Bar15, type Channel, candleOf, type Frame, lineAt, MAX_RISK, MIN_RISK, NIFTY_15M, px, type SetupName, type SetupRecord, touchFor } from "./nifty-channels";
+import { capTarget, MIN_REWARD_RISK, type Side } from "./nifty-plan";
 import { type CallPlan, NIFTY_OPTIONS, type OptionRight, type OptionSpec, planCall, type TraderSettings } from "./nifty-options";
 
 export type GapKind = "up" | "flat" | "down";
@@ -82,8 +83,7 @@ export interface Scenario {
   others: ScenarioTrade[];
 }
 
-/** Reward must be at least this many times the risk for a trade to be picked. */
-export const MIN_REWARD_RISK = 1.5;
+export { MIN_REWARD_RISK } from "./nifty-plan";
 /** Points a breakout candle typically closes beyond the line, and a stop's room below it. */
 const BREAK_PTS = 10;
 const STOP_PTS = 25;
@@ -210,13 +210,17 @@ export function bestTrade(
   f: Frame = NIFTY_15M,
   /** null: no option sizing (daily / weekly holds), price levels only. */
   opt: OptionSpec | null = NIFTY_OPTIONS,
+  /** The side price action favours; null takes either. */
+  side: Side | null = null,
 ): { best: ScenarioTrade | null; others: ScenarioTrade[]; notes: string[] } {
   const notes: string[] = [];
   const all: ScenarioTrade[] = [];
   for (const c of channels) {
     const { trades, note } = candidates(c, price, x, f);
     notes.push(note);
-    for (const t of trades) {
+    for (const t0 of trades) {
+      if (side && t0.side !== side) continue;
+      const t = { ...t0, ...capTarget(t0.side, t0.entry, t0.risk, t0.reward) };
       all.push({
         ...t,
         plan: opt ? planCall(s, t.entry, day, time, vix, t.risk, t.reward, opt, rightOf(t.side)) : null,
@@ -245,6 +249,7 @@ export function tomorrowPlan(
   records: Partial<Record<string, SetupRecord[]>> | null,
   f: Frame = NIFTY_15M,
   opt: OptionSpec = NIFTY_OPTIONS,
+  side: Side | null = null,
 ): { day: string; scenarios: Scenario[] } {
   const last = bars[bars.length - 1];
   const day = nextSession(last.day);
@@ -259,7 +264,7 @@ export function tomorrowPlan(
     kind,
     open,
     share,
-    ...bestTrade(channels, open, x, day, f.tradeFrom, { ...s, premiumOverride: null }, vix, records, f, opt),
+    ...bestTrade(channels, open, x, day, f.tradeFrom, { ...s, premiumOverride: null }, vix, records, f, opt, side),
   }));
   return { day, scenarios };
 }

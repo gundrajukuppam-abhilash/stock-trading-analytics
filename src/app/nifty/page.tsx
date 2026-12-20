@@ -3,8 +3,8 @@ import Link from "next/link";
 import NiftyTab from "@/components/NiftyTab";
 
 export const metadata: Metadata = {
-  title: "Nifty 50 analysis — moves, price action and pattern outlook | TradeLens",
-  description: "How much Nifty moves (standard deviation), candlestick price action with support and resistance, 15-minute price channels, and what happened after similar patterns in the past.",
+  title: "Nifty 50 analysis — moves and channels | TradeLens",
+  description: "How much Nifty moves (standard deviation) and price channels with CE / PE calls for Nifty and its stocks.",
 };
 
 export default function NiftyPage() {

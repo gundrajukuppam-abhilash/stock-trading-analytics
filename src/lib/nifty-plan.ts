@@ -4,6 +4,7 @@
  * target or the 15:15 candle, with at most 2 trades and a daily loss limit.
  */
 import { type Bar15, type ChannelFinder, type Frame, NIFTY_15M, readSignals, type SetupName } from "./nifty-channels";
+import { contextLookup } from "./strategy";
 import { type CallPlan, NIFTY_OPTIONS, type OptionSpec, planCall, type TraderSettings } from "./nifty-options";
 
 export const LONG_SETUPS: SetupName[] = ["MIDDLE BREAK UP", "BOTTOM REJECTION"];
@@ -11,6 +12,42 @@ export const LONG_SETUPS: SetupName[] = ["MIDDLE BREAK UP", "BOTTOM REJECTION"];
 export const PUT_SETUPS: SetupName[] = ["MIDDLE BREAK DOWN", "TOP REJECTION"];
 export const PLAN_SETUPS: SetupName[] = [...LONG_SETUPS, ...PUT_SETUPS];
 export const MAX_TRADES = 2;
+/** Targets stop at this many times the risk (or the channel line, if nearer): a reachable intraday move. */
+export const MAX_TARGET_R = 2;
+/** Reward must be at least this many times the risk for a trade to be taken. */
+export const MIN_REWARD_RISK = 1.5;
+
+export type Side = "up" | "down";
+
+/** Target `reward` points away, capped at MAX_TARGET_R × risk. */
+export function capTarget(side: Side, entry: number, risk: number, reward: number): { target: number; reward: number } {
+  const r = Math.min(reward, MAX_TARGET_R * risk);
+  return { target: entry + (side === "up" ? r : -r), reward: r };
+}
+
+/**
+ * Which side price action favours for a session, from the Algo strategy's break-of-structure bias on the
+ * candles before it: the daily bias, or the weekly one when the daily is neutral. up → CE, down → PE,
+ * null → no lean (either side can trigger).
+ */
+export function trendSide(bars: Bar15[]): (day: string) => Side | null {
+  const byDay = new Map<string, { time: string; open: number; high: number; low: number; close: number; volume: number }>();
+  for (const b of bars) {
+    const d = byDay.get(b.day);
+    if (!d) byDay.set(b.day, { time: `${b.day}T03:45:00.000Z`, open: b.open, high: b.high, low: b.low, close: b.close, volume: 0 });
+    else {
+      d.high = Math.max(d.high, b.high);
+      d.low = Math.min(d.low, b.low);
+      d.close = b.close;
+    }
+  }
+  const ctx = contextLookup([...byDay.values()]);
+  return (day) => {
+    const c = ctx(day);
+    const b = !c ? "neutral" : c.dailyBias !== "neutral" ? c.dailyBias : c.weeklyBias;
+    return b === "bull" ? "up" : b === "bear" ? "down" : null;
+  };
+}
 
 export interface ChannelSource {
   key: string;
@@ -22,7 +59,7 @@ export interface PlannedTrade {
   channel: string;
   name: SetupName;
   /** up: bought a CE; down: bought a PE. */
-  side: "up" | "down";
+  side: Side;
   entryIndex: number;
   entry: number;
   stop: number;
@@ -61,6 +98,8 @@ export function playDay(
   vix: number | null,
   f: Frame = NIFTY_15M,
   opt: OptionSpec = NIFTY_OPTIONS,
+  /** The side price action favours today; null takes either. */
+  side: Side | null = null,
 ): DayPlan {
   const trades: PlannedTrade[] = [];
   let open: PlannedTrade | null = null;
@@ -90,11 +129,12 @@ export function playDay(
     for (const src of sources) {
       const ch = src.find(bars, i + 1);
       if (!ch) continue;
-      const sig = readSignals(bars, i, ch, f).find((x) => x.tradable && PLAN_SETUPS.includes(x.name));
+      const sig = readSignals(bars, i, ch, f).find((x) => x.tradable && PLAN_SETUPS.includes(x.name) && (!side || x.side === side) && x.reward >= MIN_REWARD_RISK * x.risk);
       if (!sig) continue;
-      const plan = planCall(s, sig.entry, b.day, b.time, vix, sig.risk, sig.reward, opt, sig.side === "up" ? "CE" : "PE");
+      const { target, reward } = capTarget(sig.side, sig.entry, sig.risk, sig.reward);
+      const plan = planCall(s, sig.entry, b.day, b.time, vix, sig.risk, reward, opt, sig.side === "up" ? "CE" : "PE");
       if (!plan || plan.lots === 0) continue;
-      open = { channel: src.key, name: sig.name, side: sig.side, entryIndex: i, entry: sig.entry, stop: sig.stop, target: sig.target, plan };
+      open = { channel: src.key, name: sig.name, side: sig.side, entryIndex: i, entry: sig.entry, stop: sig.stop, target, plan };
       trades.push(open);
       break;
     }
@@ -114,11 +154,12 @@ export function playSessions(
   vix: number | null,
   f: Frame = NIFTY_15M,
   opt: OptionSpec = NIFTY_OPTIONS,
+  trend: ((day: string) => Side | null) | null = null,
 ): DayPlan[] {
   const out: DayPlan[] = [];
   for (let i = from; i <= last; i++) {
     const endOfDay = i === last || bars[i + 1].day !== bars[i].day;
-    if (endOfDay) out.push(playDay(bars, bars[i].day, i, sources, s, vix, f, opt));
+    if (endOfDay) out.push(playDay(bars, bars[i].day, i, sources, s, vix, f, opt, trend?.(bars[i].day) ?? null));
   }
   return out;
 }
