@@ -173,3 +173,40 @@ fieldset:disabled { opacity: 0.6; }
   color: var(--text); font-size: 13px; font-weight: 400; line-height: 1.45; text-align: left; white-space: normal; font-style: normal;
 }
 @media (max-width: 600px) { .info-pop { position: fixed; left: 5vw; right: 5vw; top: auto; bottom: 16px; width: auto; } }
+
+/* ---- chart zoom ---- */
+.zoom-frame { position: relative; }
+.zoom-controls { position: absolute; top: 0; right: 8px; z-index: 2; display: flex; gap: 4px; }
+.zoom-btn {
+  min-width: 30px; height: 30px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--text); font: inherit; font-size: 16px; line-height: 1; cursor: pointer;
+}
+.zoom-btn:hover:not(:disabled) { background: var(--surface-2); }
+.zoom-btn:disabled { opacity: 0.4; cursor: default; }
+.zoom-reset { font-size: 12px; }
+.zoom-btn { touch-action: manipulation; }
+/* Let the browser scroll the page vertically; we handle pinch and horizontal pan. */
+.zoom-surface { touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.zoom-surface.is-zoomed { cursor: grab; }
+.zoom-surface.is-zoomed:active { cursor: grabbing; }
+
+/* ---- signals scanner ---- */
+.progress { height: 4px; background: var(--surface-2); border-radius: 2px; margin-top: 10px; overflow: hidden; }
+.progress > div { height: 100%; background: var(--accent); transition: width .3s; }
+.pill { display: inline-block; font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px; white-space: nowrap; background: var(--surface-2); color: var(--text-2); }
+.bias-bull, .setup-watch_long { color: var(--profit); background: color-mix(in srgb, var(--profit) 12%, transparent); }
+.bias-bear, .setup-watch_short { color: var(--loss); background: color-mix(in srgb, var(--loss) 12%, transparent); }
+.setup-long_active { color: #fff; background: var(--profit); }
+.setup-short_active { color: #fff; background: var(--loss); }
+.tile-btn { text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.tile-btn:hover { background: var(--surface-2); }
+.index-card { display: block; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.index-card:hover { border-color: var(--accent); }
+.index-meta { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.card.is-selected, .index-card.is-selected { border-color: var(--accent); }
+tr.is-selected { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.ellipsis { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
+.scan-table td { vertical-align: top; }
+.chart-tooltip .ohlc { font-variant-numeric: tabular-nums; }
+.zoom-surface :focus:not(:focus-visible) { outline: none; }
+.zoom-controls.is-inline { position: static; justify-content: flex-end; margin-bottom: 6px; }

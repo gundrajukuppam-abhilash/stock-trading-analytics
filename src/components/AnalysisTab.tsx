@@ -6,6 +6,7 @@ import { fmtDate, fmtMonth, inr, inrSigned, pct, pnlClass } from "@/lib/format";
 import { istDate } from "@/lib/instruments";
 import type { RoundTrip, Trade } from "@/lib/types";
 import { DailyPnlBars, DrawdownChart, EquityCurve, GroupBars } from "./charts";
+import { useZoom } from "./zoom";
 
 type Period = "all" | "fy" | "lastfy" | "90" | "30";
 
@@ -41,6 +42,7 @@ export default function AnalysisTab({ trades }: { trades: Trade[] }) {
     return analyze(trades, filter);
   }, [trades, period, segment, style]);
 
+  const eqZoom = useZoom(a.daily.length);
   const s = a.summary;
   if (trades.length === 0) {
     return <div className="empty">Upload a tradebook above to see your analysis.</div>;
@@ -115,11 +117,11 @@ export default function AnalysisTab({ trades }: { trades: Trade[] }) {
                 {inrSigned(s.netPnl)}
               </span>
             </div>
-            <EquityCurve data={a.daily} />
+            <EquityCurve data={a.daily} zoom={eqZoom} />
             <div className="muted small" style={{ margin: "8px 0 0 64px" }}>
               Drawdown (distance below previous peak)
             </div>
-            <DrawdownChart data={a.daily} />
+            <DrawdownChart data={a.daily} zoom={eqZoom} />
           </div>
 
           <div className="card">

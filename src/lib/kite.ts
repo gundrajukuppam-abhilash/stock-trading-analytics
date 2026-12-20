@@ -84,6 +84,17 @@ export const kite = {
     ),
 };
 
+/** Kite candle rows → Candle objects. Kite returns "2026-01-01T09:15:00+0530"; normalise the offset for Date parsing. */
+export const parseKiteCandles = (rows: [string, number, number, number, number, number][]) =>
+  rows.map(([ts, open, high, low, close, volume]) => ({
+    time: new Date(ts.replace(/([+-]\d\d)(\d\d)$/, "$1:$2")).toISOString(),
+    open,
+    high,
+    low,
+    close,
+    volume,
+  }));
+
 // ---- Response shapes (only the fields we use) ----
 
 export interface KiteProfile {
