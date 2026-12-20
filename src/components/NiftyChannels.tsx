@@ -34,6 +34,7 @@ import {
 import { avgDailyRange, type ChannelSource, LEVELS_KEY, PLAN_SETUPS, playSessions, trendSide } from "@/lib/nifty-plan";
 import { dayBias, type GradeResult, gradeCall, scorecard, type SetupScore, sessionAverage } from "@/lib/signal-grade";
 import { AlertButton, useAlerts } from "./alerts";
+import { dayLean, type HigherFrame, type LeanRead, leanSide } from "@/lib/day-lean";
 import { impliedVol, monthlyExpiry, nextExpiry, NIFTY_OPTIONS, type OptionSpec, planCall, stockStrikeStep, yearsTo } from "@/lib/nifty-options";
 import { bothCalls, type GapKind, gapStats, nextSession, type ScenarioTrade, tomorrowPlan } from "@/lib/nifty-scenarios";
 import { NIFTY, NIFTY50_STOCKS, symbolOf } from "@/lib/symbols";
@@ -245,7 +246,31 @@ export default function NiftyChannels() {
   const vol = liveIv ?? vix;
   const priced = liveIv ? `Kite prices (IV ${liveIv.toFixed(1)}%)` : "estimates";
   // CE or PE: the side the Algo strategy's price-action bias favours for each session.
-  const trend = useMemo(() => (bars ? trendSide(bars) : null), [bars]);
+  // The day's lean (positive → CE, negative → PE, flat → either) from the 1-hour, daily and weekly channels.
+  const [higher, setHigher] = useState<HigherFrame[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    setHigher(null);
+    if (!frameOf(tf).intraday) return;
+    Promise.all(
+      (["1h", "1d", "1wk"] as FrameId[]).map((htf) =>
+        fetch(`/api/market/candles?symbol=${encodeURIComponent(symbol)}&tf=${htf}`)
+          .then((r) => (r.ok ? r.json() : null))
+          .then((j) => (j?.bars?.length ? { tf: htf, bars: j.bars as Bar15[], frame: frameOf(htf, scaleFor(j.bars)) } : null))
+          .catch(() => null),
+      ),
+    ).then((list) => live && setHigher(list.filter((x): x is HigherFrame => x !== null)));
+    return () => {
+      live = false;
+    };
+  }, [symbol, tf]);
+  const leanOf = useMemo(() => {
+    if (!higher?.length) return null;
+    const cache = new Map<string, LeanRead>();
+    return (day: string) => cache.get(day) ?? cache.set(day, dayLean(higher, day)).get(day)!;
+  }, [higher]);
+  // CE or PE: the side the higher-timeframe channels favour for each session (before they load: the Algo bias).
+  const trend = useMemo(() => (leanOf ? (day: string) => leanSide(leanOf(day).lean) : bars ? trendSide(bars) : null), [leanOf, bars]);
   const changeSettings = (v: typeof trader) => {
     if (isNifty) return setTrader(v);
     const lots = { ...lotSizes, [symbol]: v.lotSize };
@@ -281,8 +306,8 @@ export default function NiftyChannels() {
     if (!bars || !enough || !opt) return [];
     const days = [...new Set(bars.map((b) => b.day))];
     const from = bars.findIndex((b) => b.day === days[Math.max(0, days.length - sessions)]);
-    return playSessions(bars, from, bars.length - 1, sources, sized, vol, frame, opt);
-  }, [bars, sources, sized, vol, sessions, frame, opt?.strikeStep, opt?.monthly, enough]);
+    return playSessions(bars, from, bars.length - 1, sources, sized, vol, frame, opt, trend);
+  }, [bars, sources, sized, vol, sessions, frame, opt?.strikeStep, opt?.monthly, enough, trend]);
 
   // Setup scorecard: every loaded session replayed with the live rules, option P&L after charges. Run after paint.
   const [scores, setScores] = useState<SetupScore[] | null>(null);
@@ -291,17 +316,27 @@ export default function NiftyChannels() {
     if (!bars || !enough || !opt) return;
     const id = setTimeout(() => {
       const second = bars.findIndex((b) => b.day !== bars[0].day);
-      if (second > 0) setScores(scorecard(playSessions(bars, second, bars.length - 1, sources, sized, vol, frame, opt)));
+      if (second > 0) setScores(scorecard(playSessions(bars, second, bars.length - 1, sources, sized, vol, frame, opt, trend)));
     }, 120);
     return () => clearTimeout(id);
     // Re-run when a candle closes or the rules' inputs change, not on every live tick.
-  }, [bars?.length, bars?.[0]?.t, sources, sized, vol, frame, opt?.strikeStep, opt?.monthly, enough]);
+  }, [bars?.length, bars?.[0]?.t, sources, sized, vol, frame, opt?.strikeStep, opt?.monthly, enough, trend]);
 
   // A/B/C grade: daily and weekly trend, the day's average price, volatility rank, and the setup's record.
   const bias = useMemo(() => (bars ? dayBias(bars) : null), [bars]);
+  /** Daily and weekly trend for the grade: the daily and weekly channels' votes when loaded (no opinion counts as agreeing), else the Algo bias. */
+  const trendFor = (day: string, side: "up" | "down") => {
+    if (!leanOf) return bias!(day);
+    const want = side === "up" ? "bull" : "bear";
+    const of = (tf: FrameId) => {
+      const sum = leanOf(day).votes.filter((v) => v.tf === tf).reduce((a, v) => a + v.vote, 0);
+      return sum > 0 ? "bull" : sum < 0 ? "bear" : want;
+    };
+    return { daily: of("1d"), weekly: of("1wk") } as const;
+  };
   const gradeAt = (side: "up" | "down", name: SetupName, i: number, price: number): GradeResult | null => {
     if (!bars || !bias || !bars[i]) return null;
-    const b = bias(bars[i].day);
+    const b = trendFor(bars[i].day, side);
     return gradeCall({ side, ...b, price, avg: frame.intraday ? sessionAverage(bars, i) : null, volRank, record: scores?.find((x) => x.name === name) ?? null });
   };
 
@@ -359,7 +394,8 @@ export default function NiftyChannels() {
   const firstDay = days[Math.max(0, days.length - sessions)];
   const start = frame.intraday ? bars.findIndex((b) => b.day === firstDay) : Math.max(0, n - sessions);
   const sessionDone = frame.intraday && last.time === frame.last;
-  const ctx: PanelCtx = { sym: sym.code, exit: frame.last, from: frame.tradeFrom, candle: frame.label };
+  const leanRead = frame.intraday && leanOf ? leanOf(sessionDone ? nextSession(last.day) : last.day) : null;
+  const ctx: PanelCtx = { sym: sym.code, exit: frame.last, from: frame.tradeFrom, candle: frame.label, lean: leanRead ?? undefined };
   const when = (b: Bar15) => (frame.intraday ? `${fmtDate(b.day)} ${b.time}` : frame.id === "1wk" ? `week of ${fmtDate(b.day)}` : fmtDate(b.day));
   const formingBar = raw && raw.length > n && raw[raw.length - 1].day === last.day ? raw[raw.length - 1] : null;
   const visible = formingBar ? [...bars.slice(start), formingBar] : bars.slice(start);
@@ -418,7 +454,10 @@ export default function NiftyChannels() {
   // Live, while waiting: the next CE and PE that could trigger from the current price, drawn as "if triggered".
   const nextCalls =
     !sessionDone && !open && !today?.blocked
-      ? bothCalls(items.map(({ key, label, ch }) => ({ key, label, ch })), ltp, n, last.day, last.time, sized, vol, records, frame, opt, side, todayRange)
+      ? bothCalls(items.map(({ key, label, ch }) => ({ key, label, ch })), ltp, n, last.day, last.time, sized, vol, records, frame, opt, side, todayRange).filter(
+          // A positive day takes only CEs, a negative one only PEs; a flat day either.
+          (t) => !leanOf || !side || t.side === side,
+        )
       : [];
   const nextLive = nextCalls[0] ?? null;
   const planLines = open
@@ -469,7 +508,9 @@ export default function NiftyChannels() {
                 gap day this decides gap-and-go or gap-fill). Calls are skipped when time decay would eat the move to T1, or after 13:30 with
                 expiry about a session away. Each call gets a grade: <strong>A</strong> when at most one check disagrees (daily trend, weekly
                 trend, side of the day&apos;s average price, IV rank above 70, the setup&apos;s recent record), <strong>B</strong> with two,
-                <strong> C</strong> with more. Alerts go out for A and B.
+                <strong> C</strong> with more. Alerts go out for A and B. The day&apos;s side comes from the <strong>1-hour, daily and weekly channels</strong> (broad and inner): each
+                votes +1, −1 or 0 from its direction and where price sits in it; a total of +2 or more is a positive day (CE calls
+                only), −2 or less a negative day (PE only), anything else flat (either side).
                 {frame.scale !== 1 && (
                   <>
                     {" "}
@@ -591,7 +632,7 @@ export default function NiftyChannels() {
                 day={tomorrow.day}
                 scenarios={tomorrow.scenarios.map((sc) => ({
                   ...sc,
-                  calls: sc.calls.map((t) => ({ ...t, grade: bias ? gradeCall({ side: t.side, ...bias(tomorrow.day), price: t.entry, avg: null, volRank, record: scores?.find((x) => x.name === t.setup) ?? null }) : null })),
+                  calls: sc.calls.map((t) => ({ ...t, grade: bias ? gradeCall({ side: t.side, ...trendFor(tomorrow.day, t.side), price: t.entry, avg: null, volRank, record: scores?.find((x) => x.name === t.setup) ?? null }) : null })),
                 }))}
                 stats={stats}
                 pick={gapPick}

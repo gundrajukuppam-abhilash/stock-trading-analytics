@@ -7,6 +7,7 @@ import { type CallPlan, DEFAULT_SETTINGS, type TraderSettings } from "@/lib/nift
 import { type DayPlan, type PlannedTrade, t1Lots } from "@/lib/nifty-plan";
 import type { GapKind, GapStats, Scenario } from "@/lib/nifty-scenarios";
 import type { GradeResult } from "@/lib/signal-grade";
+import type { LeanRead } from "@/lib/day-lean";
 
 const STORE = "tl_trader_settings";
 export const rs = (n: number) => `₹${Math.round(Math.abs(n)).toLocaleString("en-IN")}`;
@@ -23,6 +24,20 @@ export interface PanelCtx {
   from: string;
   /** Candle name for trigger text ("15-min"). */
   candle: string;
+  /** The session's lean from the higher-timeframe channels. */
+  lean?: LeanRead;
+}
+
+/** "Day ▲ positive", with the channel votes as a tooltip. */
+function LeanTag({ lean }: { lean?: LeanRead }) {
+  if (!lean) return null;
+  const [mark, color] = lean.lean === "positive" ? ["▲", "var(--profit)"] : lean.lean === "negative" ? ["▼", "var(--loss)"] : ["◆", "var(--text-2)"];
+  const tip = lean.votes.map((v) => `${v.tf} ${v.channel}: ${v.vote > 0 ? "+1" : v.vote < 0 ? "−1" : "0"} (${v.why})`).join("\n");
+  return (
+    <span style={{ color, fontWeight: 600 }} title={`Higher-timeframe channels, score ${lean.score}:\n${tip}`}>
+      {" "}· Day {mark} {lean.lean}
+    </span>
+  );
 }
 export const NIFTY_CTX: PanelCtx = { sym: "NIFTY", exit: "15:15", from: "09:30", candle: "15-min" };
 
@@ -201,7 +216,7 @@ export function PlanPanel({
   return (
     <div style={box}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-        {open ? <Open t={open} ltp={ltp} ctx={ctx} grade={openGrade} /> : today?.blocked ? <Blocked /> : <Wait next={nextSession} trades={next} sym={ctx.sym} />}
+        {open ? <Open t={open} ltp={ltp} ctx={ctx} grade={openGrade} /> : today?.blocked ? <Blocked /> : <Wait next={nextSession} trades={next} sym={ctx.sym} lean={ctx.lean} />}
         <HideBtn onHide={onHide} />
       </div>
       {closed.length > 0 && (
@@ -290,10 +305,14 @@ function Call({ t, sym, first }: { t: { side: Side; entry: number; stop: number;
   );
 }
 
-function Wait({ next, trades, sym }: { next: boolean; trades: NextTrade[]; sym: string }) {
+function Wait({ next, trades, sym, lean }: { next: boolean; trades: NextTrade[]; sym: string; lean?: LeanRead }) {
   return (
     <div>
-      <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 2 }}>◆ {next ? "Next session" : "Wait"}{trades.length ? " · whichever triggers" : " · no call yet"}</div>
+      <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 2 }}>
+        ◆ {next ? "Next session" : "Wait"}
+        {trades.length > 1 ? " · whichever triggers" : trades.length ? "" : " · no call yet"}
+        <LeanTag lean={lean} />
+      </div>
       {trades.map((t, k) => (
         <Call key={t.side} t={t} sym={sym} first={k === 0} />
       ))}
@@ -331,7 +350,10 @@ export function ScenarioPanel({
   return (
     <div style={box}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-        <div style={{ fontWeight: 700, fontSize: 13 }}>{shortDate(day)} · opens ≈ {pts(sc.open)}</div>
+        <div style={{ fontWeight: 700, fontSize: 13 }}>
+          {shortDate(day)} · opens ≈ {pts(sc.open)}
+          <LeanTag lean={ctx.lean} />
+        </div>
         <HideBtn onHide={onHide} />
       </div>
       <div className="seg" role="tablist" aria-label="Opening scenario" style={{ margin: "6px 0", display: "flex" }}>
