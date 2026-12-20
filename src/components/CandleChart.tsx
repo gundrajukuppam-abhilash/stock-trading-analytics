@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { OhlcBar } from "@/lib/nifty-ta";
 
 export interface Overlay {
@@ -13,6 +13,18 @@ export interface LevelLine {
   price: number;
   label: string;
   kind: "support" | "resistance";
+}
+
+/** A price channel; `low`/`up` are the line values at visible index `at`, moving `m` points per candle. */
+export interface ChannelDraw {
+  key: string;
+  label: string;
+  color: string;
+  i0: number;
+  at: number;
+  m: number;
+  low: number;
+  up: number;
 }
 
 export interface Marker {
@@ -39,7 +51,11 @@ export default function CandleChart({
   overlays = [],
   levels = [],
   markers = [],
+  channels = [],
+  future = 0,
+  tickAt,
   dateLabel,
+  tipLabel,
   height = 380,
   ariaLabel,
 }: {
@@ -47,13 +63,21 @@ export default function CandleChart({
   overlays?: Overlay[];
   levels?: LevelLine[];
   markers?: Marker[];
+  channels?: ChannelDraw[];
+  /** Empty candle slots after the last bar, where channels are projected. */
+  future?: number;
+  /** Which bars get an x-axis label (default: evenly spaced). */
+  tickAt?: (i: number) => boolean;
   dateLabel: (b: OhlcBar) => string;
+  /** Tooltip title (default: the axis label). */
+  tipLabel?: (b: OhlcBar) => string;
   height?: number;
   ariaLabel: string;
 }) {
   const wrap = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(800);
   const [hover, setHover] = useState<number | null>(null);
+  const clipId = `clip${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
 
   useEffect(() => {
     const el = wrap.current;
@@ -75,14 +99,24 @@ export default function CandleChart({
       hi = Math.max(hi, b.high);
     }
     for (const o of overlays) for (const v of o.values) if (v !== null) (lo = Math.min(lo, v)), (hi = Math.max(hi, v));
+    // Show channels, but never let a far-away (broken) one squash the candles.
+    const span = hi - lo;
+    const end = bars.length - 1 + future;
+    for (const c of channels) {
+      for (const x of [Math.max(0, c.i0), end]) {
+        const d = c.m * (x - c.at);
+        lo = Math.max(Math.min(lo, c.low + d), lo - span * 0.6);
+        hi = Math.min(Math.max(hi, c.up + d), hi + span * 0.6);
+      }
+    }
     const pad = (hi - lo) * 0.04 || hi * 0.01;
     lo -= pad;
     hi += pad;
     return { lo, hi, y: (v: number) => M.top + ((hi - v) / (hi - lo)) * plotH };
-  }, [bars, overlays, plotH]);
+  }, [bars, overlays, channels, future, plotH]);
 
   const n = bars.length;
-  const band = plotW / Math.max(1, n);
+  const band = plotW / Math.max(1, n + future);
   const x = (i: number) => M.left + (i + 0.5) * band;
   const bodyW = Math.max(1, Math.min(14, band * 0.65));
   const { y, lo, hi } = scale;
@@ -100,7 +134,17 @@ export default function CandleChart({
   const visibleLevels = levels.filter((l) => l.price > lo && l.price < hi);
 
   // Right-edge labels (moving-average ends and levels) are laid out together so they never overlap.
+  const lastX = n - 1 + future;
   const sideLabels = [
+    // Channel lines are labelled with their value at the next candle.
+    ...channels.flatMap((c) => {
+      const d = c.m * (n - c.at);
+      return [
+        { key: `${c.key}u`, text: fmt(c.up + d), color: c.color, y: y(c.up + d), strong: false },
+        { key: `${c.key}m`, text: `${fmt((c.up + c.low) / 2 + d)} mid`, color: c.color, y: y((c.up + c.low) / 2 + d), strong: false },
+        { key: `${c.key}l`, text: fmt(c.low + d), color: c.color, y: y(c.low + d), strong: false },
+      ].filter((l) => l.y > M.top && l.y < M.top + plotH);
+    }),
     ...overlays.map((o) => {
       const v = [...o.values].reverse().find((z) => z !== null) ?? null;
       return v === null ? null : { key: `o${o.label}`, text: o.label, color: o.color, y: y(v), strong: true };
@@ -125,8 +169,21 @@ export default function CandleChart({
             </text>
           </g>
         ))}
+        <defs>
+          <clipPath id={clipId}>
+            <rect x={M.left} y={M.top} width={plotW} height={plotH} />
+          </clipPath>
+        </defs>
+        {future > 0 && (
+          <g>
+            <rect x={x(n) - band / 2} y={M.top} width={future * band} height={plotH} fill="var(--grid)" fillOpacity={0.35} />
+            <text x={x(n) - band / 2 + 4} y={M.top + 12} fontSize={10} fill="var(--text-2)">
+              projected
+            </text>
+          </g>
+        )}
         {bars.map((b, i) =>
-          i % xTickEvery === 0 ? (
+          (tickAt ? tickAt(i) : i % xTickEvery === 0) ? (
             <text key={b.key} x={x(i)} y={height - 8} textAnchor="middle" fontSize={11} fill="var(--text-2)">
               {dateLabel(b)}
             </text>
@@ -138,6 +195,23 @@ export default function CandleChart({
             <line x1={M.left} x2={M.left + plotW} y1={y(l.price)} y2={y(l.price)} stroke="var(--text-2)" strokeDasharray="4 4" strokeOpacity={0.7} />
           </g>
         ))}
+
+        <g clipPath={`url(#${clipId})`}>
+          {channels.map((c) => {
+            const a = Math.max(0, c.i0);
+            const v = (base: number, i: number) => y(base + c.m * (i - c.at));
+            const pts = (base: number) => [a, lastX].map((i) => `${x(i).toFixed(1)},${v(base, i).toFixed(1)}`);
+            const mid = (c.low + c.up) / 2;
+            return (
+              <g key={c.key}>
+                <polygon points={[...pts(c.up), ...pts(c.low).reverse()].join(" ")} fill={c.color} fillOpacity={0.09} />
+                <polyline points={pts(c.up).join(" ")} fill="none" stroke={c.color} strokeWidth={2} />
+                <polyline points={pts(mid).join(" ")} fill="none" stroke={c.color} strokeWidth={1.25} strokeDasharray="6 4" />
+                <polyline points={pts(c.low).join(" ")} fill="none" stroke={c.color} strokeWidth={2} />
+              </g>
+            );
+          })}
+        </g>
 
         {bars.map((b, i) => {
           const up = b.close >= b.open;
@@ -192,7 +266,7 @@ export default function CandleChart({
             pointerEvents: "none",
           }}
         >
-          <div className="t">{dateLabel(h)}</div>
+          <div className="t">{(tipLabel ?? dateLabel)(h)}</div>
           <Row k="Open" v={fmt(h.open)} />
           <Row k="High" v={fmt(h.high)} />
           <Row k="Low" v={fmt(h.low)} />
@@ -205,6 +279,12 @@ export default function CandleChart({
             />
           )}
           {overlays.map((o) => (o.values[hover!] !== null ? <Row key={o.label} k={o.label} v={fmt(o.values[hover!]!)} /> : null))}
+          {channels
+            .filter((c) => hover! >= c.i0)
+            .map((c) => {
+              const d = c.m * (hover! - c.at);
+              return <Row key={c.key} k={c.label} v={`${fmt(c.low + d)}–${fmt(c.up + d)}`} />;
+            })}
         </div>
       )}
     </div>

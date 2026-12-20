@@ -1,4 +1,5 @@
 import "server-only";
+import { type Bar15, parseYahoo15m } from "./nifty-channels";
 import { istDate } from "./instruments";
 import type { DailyBar } from "./nifty-stats";
 
@@ -45,4 +46,17 @@ export async function fetchNiftyDaily(): Promise<DailyBar[]> {
   });
   if (!res.ok) throw new Error(`Market data provider returned ${res.status}`);
   return parseYahooChart((await res.json()) as YahooChart);
+}
+
+/** 15-minute candles refresh every few minutes; Yahoo keeps about 60 sessions of them. */
+export const INTRADAY_REFRESH_SECONDS = 120;
+
+export async function fetchNifty15m(): Promise<Bar15[]> {
+  const qs = new URLSearchParams({ interval: "15m", range: "60d" });
+  const res = await fetch(`${YAHOO_CHART}?${qs}`, {
+    headers: { "User-Agent": "Mozilla/5.0 (compatible; TradeLens/1.0)", Accept: "application/json" },
+    next: { revalidate: INTRADAY_REFRESH_SECONDS },
+  });
+  if (!res.ok) throw new Error(`Market data provider returned ${res.status}`);
+  return parseYahoo15m(await res.json()).map((b) => ({ ...b, open: r2(b.open), high: r2(b.high), low: r2(b.low), close: r2(b.close) }));
 }
