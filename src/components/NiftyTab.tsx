@@ -16,6 +16,8 @@ import {
   yearly,
 } from "@/lib/nifty-stats";
 import { ReturnHistogram, YearlySigma } from "./charts";
+import PatternOutlook from "./NiftyOutlook";
+import PriceAction from "./NiftyPriceAction";
 
 const KINDS: PeriodKind[] = ["day", "week", "month"];
 const BUCKET_WIDTH: Record<PeriodKind, number> = { day: 0.005, week: 0.01, month: 0.02 };
@@ -39,11 +41,17 @@ function when(m: Move, kind: PeriodKind): string {
   return `Week of ${fmtDate(m.start)}`;
 }
 
+type Section = "moves" | "price" | "outlook";
+const SECTIONS: [Section, string][] = [
+  ["moves", "Moves & σ"],
+  ["price", "Price action"],
+  ["outlook", "Pattern outlook"],
+];
+
 export default function NiftyTab() {
   const [bars, setBars] = useState<DailyBar[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [range, setRange] = useState("all");
-  const [kind, setKind] = useState<PeriodKind>("day");
+  const [section, setSection] = useState<Section>("moves");
 
   useEffect(() => {
     let live = true;
@@ -59,8 +67,42 @@ export default function NiftyTab() {
     };
   }, []);
 
+  if (error) {
+    return (
+      <div className="card">
+        <p className="neg" style={{ marginTop: 0 }}>
+          {error}
+        </p>
+        <button className="btn btn-sm" onClick={() => location.reload()}>
+          Retry
+        </button>
+      </div>
+    );
+  }
+  if (!bars || bars.length < 300) return <div className="empty">Loading Nifty 50 history…</div>;
+
+  return (
+    <div className="stack">
+      <div className="seg seg-lg" role="tablist" aria-label="Nifty analysis section">
+        {SECTIONS.map(([k, label]) => (
+          <button key={k} role="tab" aria-selected={section === k} onClick={() => setSection(k)}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {section === "moves" && <MovesSection bars={bars} />}
+      {section === "price" && <PriceAction bars={bars} />}
+      {section === "outlook" && <PatternOutlook bars={bars} />}
+    </div>
+  );
+}
+
+function MovesSection({ bars }: { bars: DailyBar[] }) {
+  const [range, setRange] = useState("all");
+  const [kind, setKind] = useState<PeriodKind>("day");
+
   const view = useMemo(() => {
-    if (!bars || bars.length < 30) return null;
+    if (bars.length < 30) return null;
     const lastDate = bars[bars.length - 1].date;
     const cutoff = range === "all" ? "" : `${Number(lastDate.slice(0, 4)) - Number(range)}${lastDate.slice(4)}`;
     // Keep one bar before the cut-off so the first period in range still has a previous close.
@@ -75,18 +117,6 @@ export default function NiftyTab() {
     return { per, first: per.day.moves[0]?.start ?? inRange[0].date, last: bars[bars.length - 1] };
   }, [bars, range]);
 
-  if (error) {
-    return (
-      <div className="card">
-        <p className="neg" style={{ marginTop: 0 }}>
-          {error}
-        </p>
-        <button className="btn btn-sm" onClick={() => location.reload()}>
-          Retry
-        </button>
-      </div>
-    );
-  }
   if (!view) return <div className="empty">Loading Nifty 50 history…</div>;
 
   const { per, last } = view;

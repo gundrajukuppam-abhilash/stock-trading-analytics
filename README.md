@@ -16,7 +16,7 @@ book, P&L, charges and habits.
 | **Insights** | Plain-language callouts: break-even win rate vs actual, holding losers longer than winners, charges eating profits, overtrading on busy days, loss concentration in a few symbols, best/worst weekday. |
 | **Trade log** | Every round trip with entry/exit, holding time, gross, charges and net. CSV export. |
 | **Algo trading** | Multi-timeframe price-action strategy (weekly bias → daily PDH/PDL → 15-minute entry) with a **backtest** on Kite historical data and **paper trading** on live prices. Simulation only — never places orders. |
-| **Nifty analysis** (no login) | Public page at `/nifty`, also a dashboard tab. Daily, weekly and monthly Nifty 50 moves since Sep 2007: standard deviation (σ) in % and in points at today's level, a plain-language σ explainer, histogram vs a bell curve, how often moves stay inside ±1/2/3σ, the expected range from the last close, σ by year, and the biggest rises and falls. |
+| **Nifty analysis** (no login) | Public page at `/nifty`, also a dashboard tab, in three sections. **Moves & σ:** daily, weekly and monthly standard deviation, a histogram against the bell curve, expected ranges, σ by year and the biggest moves. **Price action:** daily, weekly and monthly candlestick charts with 20/50/200 moving averages, swing highs and lows, trend structure, support and resistance, and the latest candle patterns. **Pattern outlook:** the 20 most similar past 20-day paths and what followed, the range they imply, odds after 27 price-action setups compared with normal, and a walk-forward track record of the method. |
 
 ### Algo trading (simulation only)
 
@@ -41,6 +41,14 @@ endpoint (`^NSEI`), cached for 6 hours on the server and CDN, so it needs no Kit
 (`src/lib/nifty-stats.ts`): moves are close-to-close against the previous period's close, weeks run Mon–Fri,
 months are calendar months, and σ is the sample standard deviation. Yahoo's history starts on 17 Sep 2007;
 Nifty data back to 1990 is published at niftyindices.com but isn't included yet.
+
+**Pattern outlook is not a forecast.** `src/lib/nifty-patterns.ts` finds the 20 past windows whose 20-day price path is
+closest to the latest one (RMS distance of the log-price path, at least 5 days apart, and only windows whose outcome was already
+known). It then summarises what followed. The page also runs a walk-forward test of that same method over about 740 past dates,
+using only data available at each date. On Nifty 2007–2026 it got the direction right 50–54% of the time, against 57–61% for
+simply saying "higher", and the correlation between its calls and what happened is about 0. The page shows those numbers
+above the outlook. Setup odds (trend, RSI, streaks, 52-week range, big days and candle patterns) are compared with the normal
+odds by a two-standard-error test on independent episodes. None of the 27 setups currently passes.
 
 ### Why there's a tradebook upload
 

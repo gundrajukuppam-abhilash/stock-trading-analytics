@@ -11,6 +11,8 @@
   --profit: #008a17;
   --loss: #d93a3b;
   --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #6a4ce2;
   --grid: #eceef1;
   --radius: 12px;
 }
@@ -27,6 +29,8 @@
     --profit: #0aac23;
     --loss: #eb6263;
     --series-1: #338ced;
+    --series-2: #e76624;
+    --series-3: #9887ef;
     --grid: #2a2b2e;
   }
 }
@@ -150,3 +154,6 @@ fieldset:disabled { opacity: 0.6; }
 .kv { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; margin: 0; font-size: 13px; }
 .kv dt { color: var(--text-2); }
 .kv dd { margin: 0; text-align: right; font-weight: 500; }
+.seg-lg button { padding: 8px 18px; font-size: 14px; }
+.status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; padding: 2px 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); white-space: nowrap; }
+@media (max-width: 560px) { .hide-sm { display: none !important; } .topbar .btn { white-space: nowrap; } }
