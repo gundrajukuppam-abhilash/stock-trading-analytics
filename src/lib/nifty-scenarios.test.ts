@@ -58,4 +58,14 @@ describe("tomorrow's plan", () => {
     expect(up.best).toBeNull();
     expect(up.notes[0]).toMatch(/opens above/);
   });
+
+  it("picks a PE near the channel top", () => {
+    const nearTop = tomorrowPlan(bars, [{ key: "c", label: "Test", ch }], { ...stats, up: { share: 0.3, typical: 0.014 } }, DEFAULT_SETTINGS, 13, null);
+    const up = nearTop.scenarios.find((s) => s.kind === "up")!.best!;
+    expect(up.side).toBe("down");
+    expect(up.setup).toBe("TOP REJECTION");
+    expect(up.target).toBe(25000);
+    expect(up.stop).toBeGreaterThan(up.entry);
+    expect(up.plan!.right).toBe("PE");
+  });
 });

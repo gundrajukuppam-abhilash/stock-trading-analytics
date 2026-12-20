@@ -1,10 +1,10 @@
 /**
- * After the close: tomorrow's long-call plan for three openings — gap up, flat and gap down — using the
- * channel lines projected into the next session and the same two long setups (middle-line break up,
- * bottom rejection). Levels are where a trigger would happen, not a forecast of where Nifty goes.
+ * After the close: tomorrow's option-buying plan for three openings — gap up, flat and gap down — using the
+ * channel lines projected into the next session and the same setups: CE on a middle-line break up or bottom
+ * rejection, PE on a middle-line break down or top rejection. Levels are where a trigger would happen, not a forecast of where Nifty goes.
  */
 import { type Bar15, type Channel, candleOf, type Frame, lineAt, MAX_RISK, MIN_RISK, NIFTY_15M, px, type SetupName, type SetupRecord, touchFor } from "./nifty-channels";
-import { type CallPlan, NIFTY_OPTIONS, type OptionSpec, planCall, type TraderSettings } from "./nifty-options";
+import { type CallPlan, NIFTY_OPTIONS, type OptionRight, type OptionSpec, planCall, type TraderSettings } from "./nifty-options";
 
 export type GapKind = "up" | "flat" | "down";
 export const GAP_THRESHOLD = 0.002;
@@ -56,6 +56,8 @@ export interface ChannelInput {
 export interface ScenarioTrade {
   channel: string;
   label: string;
+  /** up: buy a CE; down: buy a PE. */
+  side: "up" | "down";
   setup: SetupName;
   /** What has to happen on a 15-minute close. */
   trigger: string;
@@ -87,9 +89,10 @@ const BREAK_PTS = 10;
 const STOP_PTS = 25;
 
 const r0 = px;
+export const rightOf = (side: "up" | "down"): OptionRight => (side === "up" ? "CE" : "PE");
 
 /**
- * Candidate long setups for an opening price against one channel, valued at the 09:30 candle of the next
+ * Candidate setups (CE and PE) for an opening price against one channel, valued at the 09:30 candle of the next
  * session (index `x`). Stops and entries are typical values for the rules, so they're approximate.
  */
 function candidates(c: ChannelInput, open: number, x: number, f: Frame): { trades: Omit<ScenarioTrade, "plan" | "record">[]; note: string } {
@@ -101,7 +104,7 @@ function candidates(c: ChannelInput, open: number, x: number, f: Frame): { trade
   const far = p(30);
   const where =
     open > up + far
-      ? `opens above the ${c.label} channel (${r0(up)}) — no long setup; don't chase`
+      ? `opens above the ${c.label} channel (${r0(up)}) — no setup; don't chase`
       : open < low - far
         ? `opens below the ${c.label} channel (${r0(low)}) — it would be broken; wait for a new one`
         : `opens in the ${open > mid ? "upper" : "lower"} half of the ${c.label} channel (${r0(low)}–${r0(up)})`;
@@ -116,6 +119,7 @@ function candidates(c: ChannelInput, open: number, x: number, f: Frame): { trade
     trades.push({
       channel: c.key,
       label: c.label,
+      side: "up",
       setup: "MIDDLE BREAK UP",
       trigger:
         open < mid
@@ -136,6 +140,7 @@ function candidates(c: ChannelInput, open: number, x: number, f: Frame): { trade
     trades.push({
       channel: c.key,
       label: c.label,
+      side: "up",
       setup: "BOTTOM REJECTION",
       trigger: `Price dips to ${r0(low + TOUCH)} or lower, then a green candle closes above ${r0(low)} (${c.label} bottom)`,
       distance: Math.max(0, open - (low + TOUCH)),
@@ -146,15 +151,54 @@ function candidates(c: ChannelInput, open: number, x: number, f: Frame): { trade
       reward: mid - entry,
     });
   }
+  // Middle-line break down (PE): price has to be above the middle first, then close a red candle below it.
+  {
+    const entry = mid - TOUCH / 2 - BREAK_BUFFER / 2;
+    const risk = Math.max(mid + STOP_ROOM - entry, p(MIN_RISK));
+    trades.push({
+      channel: c.key,
+      label: c.label,
+      side: "down",
+      setup: "MIDDLE BREAK DOWN",
+      trigger:
+        open > mid
+          ? `A red ${f.label} candle closes below ${r0(mid - TOUCH / 2)} (${c.label} middle ${r0(mid)})`
+          : `Price first rises above ${r0(mid)}, then a red candle closes back below ${r0(mid - TOUCH / 2)}`,
+      distance: Math.abs(open - mid),
+      entry,
+      stop: entry + risk,
+      target: low,
+      risk,
+      reward: entry - low,
+    });
+  }
+  // Top rejection (PE): price rises to the top line and a red candle closes below it.
+  {
+    const entry = up - TOUCH;
+    const risk = Math.max(up + p(5) + BREAK_BUFFER - entry, p(MIN_RISK));
+    trades.push({
+      channel: c.key,
+      label: c.label,
+      side: "down",
+      setup: "TOP REJECTION",
+      trigger: `Price rises to ${r0(up - TOUCH)} or higher, then a red candle closes below ${r0(up)} (${c.label} top)`,
+      distance: Math.max(0, up - TOUCH - open),
+      entry,
+      stop: entry + risk,
+      target: mid,
+      risk,
+      reward: entry - mid,
+    });
+  }
   return { trades: trades.filter((t) => t.reward > 0 && t.risk <= p(MAX_RISK)), note: where };
 }
 
 /**
- * The better long trade from a price: for every channel, the two long setups valued at candle `x`; the
+ * The best option buy from a price: for every channel, the CE and PE setups valued at candle `x`; the
  * pick is the trigger nearest the price among trades paying at least 1.5× their risk, ties to the better
  * reward-to-risk. `time` is when it would be taken (for the premium estimate).
  */
-export function bestLongTrade(
+export function bestTrade(
   channels: ChannelInput[],
   price: number,
   x: number,
@@ -175,7 +219,7 @@ export function bestLongTrade(
     for (const t of trades) {
       all.push({
         ...t,
-        plan: opt ? planCall(s, t.entry, day, time, vix, t.risk, t.reward, opt) : null,
+        plan: opt ? planCall(s, t.entry, day, time, vix, t.risk, t.reward, opt, rightOf(t.side)) : null,
         record: records?.[t.channel]?.find((r) => r.name === t.setup),
       });
     }
@@ -188,7 +232,10 @@ export function bestLongTrade(
   return { best: good[0] ?? null, others: good.slice(1, 3), notes };
 }
 
-/** Tomorrow's three scenarios: the better long trade from a gap-up, flat and gap-down open. */
+/** @deprecated use bestTrade (it now covers PE too). */
+export const bestLongTrade = bestTrade;
+
+/** Tomorrow's three scenarios: the best option buy from a gap-up, flat and gap-down open. */
 export function tomorrowPlan(
   bars: Bar15[],
   channels: ChannelInput[],
@@ -212,7 +259,7 @@ export function tomorrowPlan(
     kind,
     open,
     share,
-    ...bestLongTrade(channels, open, x, day, f.tradeFrom, { ...s, premiumOverride: null }, vix, records, f, opt),
+    ...bestTrade(channels, open, x, day, f.tradeFrom, { ...s, premiumOverride: null }, vix, records, f, opt),
   }));
   return { day, scenarios };
 }

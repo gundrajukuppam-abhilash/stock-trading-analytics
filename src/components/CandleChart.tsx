@@ -36,6 +36,8 @@ export interface TradeMark {
   exitI?: number;
   exit?: number;
   tone: "good" | "bad" | "flat" | "open";
+  /** A PE buy: the marker points down from above the candle. */
+  down?: boolean;
   label: string;
 }
 
@@ -413,13 +415,14 @@ export default function CandleChart({
         {trades.map((t) => {
           const tone = t.tone === "good" ? "var(--profit)" : t.tone === "bad" ? "var(--loss)" : t.tone === "open" ? "var(--accent)" : "var(--text-2)";
           const lowAt = bars[t.i] ? y(bars[t.i].low) + 4 : y(t.entry) + 10;
+          const highAt = bars[t.i] ? y(bars[t.i].high) - 4 : y(t.entry) - 10;
           return (
             <g key={t.key}>
               {t.exitI !== undefined && t.exit !== undefined && (
                 <line x1={x(t.i)} y1={y(t.entry)} x2={x(t.exitI)} y2={y(t.exit)} stroke={tone} strokeWidth={1.5} strokeDasharray="3 2" />
               )}
-              <path d={`M${x(t.i)},${lowAt} l-6,10 h12 z`} fill={tone} stroke="var(--surface)" strokeWidth={1} />
-              <text x={x(t.i)} y={lowAt + 22} textAnchor="middle" fontSize={10} fontWeight={600} fill={tone}>
+              <path d={t.down ? `M${x(t.i)},${highAt} l-6,-10 h12 z` : `M${x(t.i)},${lowAt} l-6,10 h12 z`} fill={tone} stroke="var(--surface)" strokeWidth={1} />
+              <text x={x(t.i)} y={t.down ? highAt - 15 : lowAt + 22} textAnchor="middle" fontSize={10} fontWeight={600} fill={tone}>
                 {t.label}
               </text>
               {t.exitI !== undefined && t.exit !== undefined && t.tone !== "open" && (
