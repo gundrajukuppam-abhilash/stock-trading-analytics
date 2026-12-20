@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   type Bar15,
   backtest,
-  broadChannel,
+  channelFromTaps,
+  fallingChannel,
   type Channel,
   completed,
   intradayChannel,
@@ -10,6 +11,7 @@ import {
   manualChannel,
   parseYahoo15m,
   readSignals,
+  risingChannel,
   triggers,
 } from "./nifty-channels";
 
@@ -60,12 +62,14 @@ describe("channels", () => {
   it("never use candles after the one they are drawn at", () => {
     for (const n of [300, 413, 600]) {
       expect(intradayChannel(bars.slice(0, n))).toEqual(intradayChannel(bars, n));
-      expect(broadChannel(bars.slice(0, n))).toEqual(broadChannel(bars, n));
+      expect(risingChannel(bars.slice(0, n))).toEqual(risingChannel(bars, n));
+      expect(fallingChannel(bars.slice(0, n))).toEqual(fallingChannel(bars, n));
     }
   });
 
   it("finds a rising channel in a rising zigzag and contains the recent candles", () => {
-    const ch = broadChannel(bars)!;
+    expect(fallingChannel(bars)).toBeNull();
+    const ch = risingChannel(bars)!;
     expect(ch).not.toBeNull();
     expect(ch.m).toBeGreaterThan(0);
     for (let x = ch.i0; x < bars.length; x++) {
@@ -73,6 +77,20 @@ describe("channels", () => {
       expect(bars[x].high).toBeLessThanOrEqual(up + 1e-6);
       expect(bars[x].close).toBeGreaterThanOrEqual(low - 30);
     }
+  });
+
+  it("finds a falling channel in a falling zigzag", () => {
+    const down = sessions(30, (i) => 26000 - i * 2 + 60 * Math.sin(i / 3));
+    expect(risingChannel(down)).toBeNull();
+    expect(fallingChannel(down)!.m).toBeLessThan(0);
+  });
+
+  it("turns three taps into a channel: two set a line, the third the width", () => {
+    const below = channelFromTaps(bars, [{ i: 10, price: 25100 }, { i: 0, price: 25000 }, { i: 5, price: 25450 }])!;
+    expect(below).toEqual({ line: "bottom", t1: bars[0].t, p1: 25000, t2: bars[10].t, p2: 25100, width: 400 });
+    const above = channelFromTaps(bars, [{ i: 0, price: 25500 }, { i: 10, price: 25400 }, { i: 10, price: 25100 }])!;
+    expect(above).toMatchObject({ line: "top", width: 300 });
+    expect(channelFromTaps(bars, [{ i: 3, price: 1 }, { i: 3, price: 2 }, { i: 5, price: 9 }])).toBeNull();
   });
 
   it("builds a hand-drawn channel from two points and a width", () => {
