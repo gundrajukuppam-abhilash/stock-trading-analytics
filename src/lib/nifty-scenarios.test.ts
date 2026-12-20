@@ -68,4 +68,12 @@ describe("tomorrow's plan", () => {
     expect(up.stop).toBeGreaterThan(up.entry);
     expect(up.plan!.right).toBe("PE");
   });
+
+  it("offers both a CE and a PE, favoured side first", () => {
+    const flat = by("flat");
+    expect(flat.calls.map((t) => t.plan!.right).sort()).toEqual(["CE", "PE"]);
+    const bear = tomorrowPlan(bars, [{ key: "c", label: "Test", ch }], stats, DEFAULT_SETTINGS, 13, null, undefined, undefined, "down");
+    expect(bear.scenarios[1].calls[0].side).toBe("down");
+    expect(bear.scenarios[1].best!.plan!.right).toBe("PE");
+  });
 });

@@ -33,7 +33,7 @@ import {
 } from "@/lib/nifty-channels";
 import { type ChannelSource, PLAN_SETUPS, playSessions, trendSide } from "@/lib/nifty-plan";
 import { impliedVol, monthlyExpiry, nextExpiry, NIFTY_OPTIONS, type OptionSpec, planCall, stockStrikeStep, yearsTo } from "@/lib/nifty-options";
-import { bestTrade, type GapKind, gapStats, nextSession, type ScenarioTrade, tomorrowPlan } from "@/lib/nifty-scenarios";
+import { bothCalls, type GapKind, gapStats, nextSession, type ScenarioTrade, tomorrowPlan } from "@/lib/nifty-scenarios";
 import { NIFTY, NIFTY50_STOCKS, symbolOf } from "@/lib/symbols";
 import { type PanelCtx, PlanPanel, ScenarioPanel, TradeSettingsBar, useTraderSettings } from "./CallPlanCard";
 import CandleChart, { type ChannelDraw } from "./CandleChart";
@@ -267,8 +267,8 @@ export default function NiftyChannels() {
     if (!bars || !enough || !opt) return [];
     const days = [...new Set(bars.map((b) => b.day))];
     const from = bars.findIndex((b) => b.day === days[Math.max(0, days.length - sessions)]);
-    return playSessions(bars, from, bars.length - 1, sources, sized, vol, frame, opt, trend);
-  }, [bars, sources, sized, vol, sessions, frame, opt?.strikeStep, opt?.monthly, enough, trend]);
+    return playSessions(bars, from, bars.length - 1, sources, sized, vol, frame, opt);
+  }, [bars, sources, sized, vol, sessions, frame, opt?.strikeStep, opt?.monthly, enough]);
 
   // The walk-forward test redraws each channel at every candle, so run it after the page has painted.
   const [records, setRecords] = useState<Partial<Record<AutoKey, SetupRecord[]>> | null>(null);
@@ -338,7 +338,6 @@ export default function NiftyChannels() {
         strong: x.kind === gapPick,
       }))
     : [];
-  const best = picked?.best ?? null;
   // Buy / SL / Target lines with short labels (premiums are in the call card).
   const tradeLines = (
     t: { entry: number; stop: number; target: number; plan: { premium: number; premiumStop: number; premiumTarget: number } | null },
@@ -350,18 +349,18 @@ export default function NiftyChannels() {
     { key: `${tag}e`, from, price: t.entry, label: `${buy} ${fmt(t.entry)}`, color: "var(--accent)" },
     { key: `${tag}s`, from, price: t.stop, label: `SL ${fmt(t.stop)}`, color: "var(--loss)", dash: true },
   ];
-  const tomorrowLines = best ? tradeLines(best, nextX, "t", "Buy") : [];
+  const rightOf = (t: { side: "up" | "down" }) => (t.side === "up" ? "CE" : "PE");
+  const tomorrowLines = (picked?.calls ?? []).flatMap((t) => tradeLines(t, nextX, `t${t.side}`, `Buy ${rightOf(t)}`));
   const side = trend?.(last.day) ?? null;
-  // Live, while waiting: the next likely trade from the current price, drawn as "if triggered".
-  const nextLive =
+  // Live, while waiting: the next CE and PE that could trigger from the current price, drawn as "if triggered".
+  const nextCalls =
     !sessionDone && !open && !today?.blocked
-      ? bestTrade(items.map(({ key, label, ch }) => ({ key, label, ch })), ltp, n, last.day, last.time, sized, vol, records, frame, opt, side).best
-      : null;
-  const planLines = open
-    ? tradeLines(open, open.entryIndex - start, "o", "Bought")
-    : nextLive
-      ? tradeLines(nextLive, n - start + (formingBar ? 1 : 0), "w", "Buy")
+      ? bothCalls(items.map(({ key, label, ch }) => ({ key, label, ch })), ltp, n, last.day, last.time, sized, vol, records, frame, opt, side)
       : [];
+  const nextLive = nextCalls[0] ?? null;
+  const planLines = open
+    ? tradeLines(open, open.entryIndex - start, "o", `Bought ${rightOf(open)}`)
+    : nextCalls.flatMap((t) => tradeLines(t, n - start + (formingBar ? 1 : 0), `w${t.side}`, `Buy ${rightOf(t)}`));
   const watch = items
     .flatMap((it) =>
       triggers(it.ch, last, n, frame)
@@ -370,7 +369,7 @@ export default function NiftyChannels() {
     )
     .sort((a, b) => a.near - b.near);
   const previewPlan = opt ? planCall(sized, ltp, last.day, last.time, vol, 40 * frame.scale, 80 * frame.scale, opt, side === "down" ? "PE" : "CE") : null;
-  const previewRight = side ? previewPlan?.right : "CE/PE";
+  const previewRight = "CE/PE";
   const preview = previewPlan
     ? `If one triggers: ${Math.min(sized.maxLots, Math.floor(sized.capital / (previewPlan.premium * sized.lotSize)))} × ${previewPlan.strike} ${previewRight} (${fmtDate(previewPlan.expiry).replace(/ \d{2,4}$/, "")}) at ≈ ₹${previewPlan.premium.toFixed(0)}`
     : null;
@@ -530,7 +529,7 @@ export default function NiftyChannels() {
                 onHide={() => setPanel(false)}
               />
             ) : panel ? (
-              <PlanPanel today={sessionDone && today ? { ...today, open: null, blocked: null } : today} dayLabel={sessionDone ? fmtDate(last.day).replace(/ \d{2,4}$/, "") : "Today"} nextSession={sessionDone} ltp={ltp} forming={formingBar?.time ?? null} labelOf={labelOf} watch={watch} preview={preview} ctx={ctx} priced={priced} next={nextLive ? { label: labelOf(nextLive.channel), side: nextLive.side, setup: SETUP_LABEL[nextLive.setup], entry: nextLive.entry, stop: nextLive.stop, target: nextLive.target, plan: nextLive.plan } : null} onHide={() => setPanel(false)} />
+              <PlanPanel today={sessionDone && today ? { ...today, open: null, blocked: null } : today} dayLabel={sessionDone ? fmtDate(last.day).replace(/ \d{2,4}$/, "") : "Today"} nextSession={sessionDone} ltp={ltp} forming={formingBar?.time ?? null} labelOf={labelOf} watch={watch} preview={preview} ctx={ctx} priced={priced} next={nextCalls.map((t) => ({ label: labelOf(t.channel), side: t.side, setup: SETUP_LABEL[t.setup], entry: t.entry, stop: t.stop, target: t.target, plan: t.plan }))} onHide={() => setPanel(false)} />
             ) : (
               <button className="btn btn-sm" onClick={() => setPanel(true)}>
                 {open ? "▲ In a trade — show" : sessionDone ? "Show tomorrow's plan" : "Show trade plan"}
