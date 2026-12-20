@@ -22,7 +22,6 @@ import {
   manualChannel,
   type ManualChannel,
   NIFTY_15M,
-  position,
   px,
   risingChannel,
   scaleFor,
@@ -79,7 +78,6 @@ const REFRESH_MS = 60 * 1000;
 const MARK: Record<SetupName, string> = { "MIDDLE BREAK UP": "MB", "BOTTOM REJECTION": "BR", "MIDDLE BREAK DOWN": "MD", "TOP REJECTION": "TR" };
 
 const fmt = px;
-const signed = (n: number, ref?: number) => `${n >= 0 ? "+" : "−"}${px(Math.abs(n), ref)}`;
 const nowSec = () => Math.floor(Date.now() / 1000);
 
 function marketOpen(): boolean {
@@ -570,8 +568,6 @@ export default function NiftyChannels() {
         </div>
         {brokenDrawn > 0 && <div className="muted small" style={{ marginTop: 6 }}>A channel you drew starts before this data — draw it again.</div>}
       </div>
-
-      <NextCandle bars={bars} items={items} frame={frame} />
     </div>
   );
 }
@@ -673,76 +669,6 @@ function PositionalPanel({
       )}
       <div className="muted" style={{ marginTop: 4, fontSize: 11 }}>
         Price levels only · rules, not advice
-      </div>
-    </div>
-  );
-}
-
-function NextCandle({ bars, items, frame }: { bars: Bar15[]; items: Item[]; frame: Frame }) {
-  const n = bars.length;
-  const last = bars[n - 1];
-  const sessionDone = frame.intraday && last.time === frame.last;
-  const ahead = frame.intraday ? (sessionDone ? frame.perDay : candlesLeft(frame, last.time)) : frame.maxHold;
-  const endIdx = n - 1 + ahead;
-  const endLabel = frame.intraday ? (sessionDone ? "by next session's close" : "by today's close") : `in ${ahead} candles`;
-  return (
-    <div className="card">
-      <h2>
-        Where the lines are
-        <Info label="About this table">
-          Each channel&apos;s top, middle and bottom for the next candle, and where they&apos;ll be {endLabel} if the channel holds. A channel is
-          marked broken once price closes well outside it — then wait for a new one.
-        </Info>
-      </h2>
-      <div className="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Channel</th>
-              <th className="num">Top</th>
-              <th className="num">Middle</th>
-              <th className="num">Bottom</th>
-              <th className="num">Slope</th>
-              <th>Price is in the</th>
-            </tr>
-          </thead>
-          <tbody>
-            {items.flatMap(({ key: k, label, color, ch: c }) => {
-              const next = lineAt(c, n);
-              const end = lineAt(c, endIdx);
-              const broken = last.close > lineAt(c, n - 1).up + 30 * frame.scale || last.close < lineAt(c, n - 1).low - 30 * frame.scale;
-              return [
-                <tr key={`${k}n`}>
-                  <td>
-                    <span style={{ color }}>━</span> <strong>{label}</strong> · next candle
-                    {broken && (
-                      <>
-                        {" "}
-                        <span className="status">⚠ broken — redraw</span>
-                      </>
-                    )}
-                  </td>
-                  <td className="num">{fmt(next.up)}</td>
-                  <td className="num">{fmt(next.mid)}</td>
-                  <td className="num">{fmt(next.low)}</td>
-                  <td className="num">
-                    {c.m >= 0 ? "+" : "−"}
-                    {px(Math.abs(c.m), last.close)} / candle
-                  </td>
-                  <td>{position(c, last.close, n - 1)}</td>
-                </tr>,
-                <tr key={`${k}e`} className="muted">
-                  <td style={{ paddingLeft: 24 }}>{endLabel}</td>
-                  <td className="num">{fmt(end.up)}</td>
-                  <td className="num">{fmt(end.mid)}</td>
-                  <td className="num">{fmt(end.low)}</td>
-                  <td className="num">{signed(c.m * (endIdx - n + 1), last.close)}</td>
-                  <td>if the channel holds</td>
-                </tr>,
-              ];
-            })}
-          </tbody>
-        </table>
       </div>
     </div>
   );
