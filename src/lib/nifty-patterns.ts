@@ -1,6 +1,6 @@
 import type { DailyBar } from "./nifty-stats";
 import { quantile } from "./nifty-stats";
-import { type OhlcBar, candlePatterns, CANDLE_PATTERNS, rsi, sma, streaks } from "./nifty-ta";
+import { type OhlcBar, aggregateBars, candlePatterns, CANDLE_PATTERNS, pivots, rsi, sma, streaks } from "./nifty-ta";
 
 /** Days of history needed before a day can be tested (200-day average, 52-week high). */
 export const WARMUP = 252;
@@ -17,6 +17,48 @@ export interface Context {
   /** Rolling 250-day σ of daily returns, for spotting unusually large days. */
   sigma: (number | null)[];
   patterns: Set<string>[];
+  /** Swing highs and lows known on each day (a swing is only known once `k` bars have closed after it). */
+  swings: Swings;
+  /** The same from completed weekly candles. */
+  weeklySwings: Swings;
+}
+
+/** Last and previous confirmed swing high and low as of each day. */
+export interface Swings {
+  hiLast: (number | null)[];
+  hiPrev: (number | null)[];
+  loLast: (number | null)[];
+  loPrev: (number | null)[];
+}
+
+/** Bars each side a swing point needs — the same as the price-action chart. */
+export const SWING_K = { day: 5, week: 3 };
+
+/**
+ * Turns swing points into per-day series without look-ahead. `knownAt(p)` gives the daily index on
+ * which pivot bar `p`'s swing became known (its `k`-th following bar closed).
+ */
+function swingSeries(bars: OhlcBar[], k: number, days: number, knownAt: (barIndex: number) => number): Swings {
+  const out: Swings = { hiLast: [], hiPrev: [], loLast: [], loPrev: [] };
+  const events = pivots(bars, k)
+    .map((p) => ({ ...p, at: knownAt(p.index + k) }))
+    .filter((p) => p.at >= 0)
+    .sort((a, b) => a.at - b.at || a.index - b.index);
+  let e = 0;
+  let hi: number[] = [];
+  let lo: number[] = [];
+  for (let i = 0; i < days; i++) {
+    while (e < events.length && events[e].at <= i) {
+      const p = events[e++];
+      if (p.kind === "high") hi = [hi[hi.length - 1], p.price].filter((v) => v !== undefined);
+      else lo = [lo[lo.length - 1], p.price].filter((v) => v !== undefined);
+    }
+    out.hiLast.push(hi.length ? hi[hi.length - 1] : null);
+    out.hiPrev.push(hi.length > 1 ? hi[0] : null);
+    out.loLast.push(lo.length ? lo[lo.length - 1] : null);
+    out.loPrev.push(lo.length > 1 ? lo[0] : null);
+  }
+  return out;
 }
 
 export function buildContext(daily: DailyBar[]): Context {
@@ -56,13 +98,33 @@ export function buildContext(daily: DailyBar[]): Context {
     high52,
     sigma,
     patterns: bars.map((_, i) => new Set(candlePatterns(bars, i).map((p) => p.id))),
+    swings: swingSeries(bars, SWING_K.day, bars.length, (j) => (j < bars.length ? j : -1)),
+    weeklySwings: weeklySwings(daily, bars.length),
   };
+}
+
+function weeklySwings(daily: DailyBar[], days: number): Swings {
+  const weeks = aggregateBars(daily, "week");
+  const dayIndex = new Map(daily.map((d, i) => [d.date, i]));
+  // A week counts as complete on a Friday close, or (after a Friday holiday) when the next week opens,
+  // so a part-finished week is never treated as a finished candle — in the backtest or today.
+  const doneAt = (w: number) => {
+    if (w >= weeks.length) return -1;
+    if (new Date(`${weeks[w].end}T00:00:00Z`).getUTCDay() === 5) return dayIndex.get(weeks[w].end) ?? -1;
+    return w + 1 < weeks.length ? dayIndex.get(weeks[w + 1].date) ?? -1 : -1;
+  };
+  // A weekly swing is known once the k-th week after it is complete; the pivot itself must use only
+  // complete weeks too, so drop a trailing part-week before finding pivots.
+  const complete = doneAt(weeks.length - 1) >= 0 ? weeks : weeks.slice(0, -1);
+  return swingSeries(complete, SWING_K.week, days, doneAt);
 }
 
 export interface Setup {
   id: string;
   group: string;
   label: string;
+  /** False for setups built on indicators (moving averages, RSI) rather than price itself. */
+  priceAction?: boolean;
   test: (c: Context, i: number) => boolean;
 }
 
@@ -82,20 +144,66 @@ const crossed = (c: Context, i: number, dir: 1 | -1) => {
   return false;
 };
 
-export const SETUPS: Setup[] = [
-  { id: "above_both", group: "Trend", label: "Above its 50- and 200-day averages", test: (c, i) => above(c.closes[i], c.sma50[i]) && above(c.closes[i], c.sma200[i]) },
-  { id: "below_both", group: "Trend", label: "Below its 50- and 200-day averages", test: (c, i) => below(c.closes[i], c.sma50[i]) && below(c.closes[i], c.sma200[i]) },
-  { id: "dip_in_uptrend", group: "Trend", label: "Below the 50-day but above the 200-day average", test: (c, i) => below(c.closes[i], c.sma50[i]) && above(c.closes[i], c.sma200[i]) },
-  { id: "rally_in_downtrend", group: "Trend", label: "Above the 50-day but below the 200-day average", test: (c, i) => above(c.closes[i], c.sma50[i]) && below(c.closes[i], c.sma200[i]) },
-  { id: "golden_cross", group: "Trend", label: "50-day average crossed above the 200-day (last 20 days)", test: (c, i) => crossed(c, i, 1) },
-  { id: "death_cross", group: "Trend", label: "50-day average crossed below the 200-day (last 20 days)", test: (c, i) => crossed(c, i, -1) },
-  { id: "rsi_oversold", group: "Momentum", label: "RSI(14) below 30 — oversold", test: rsiIn(0, 30) },
-  { id: "rsi_weak", group: "Momentum", label: "RSI(14) 30–45", test: rsiIn(30, 45) },
-  { id: "rsi_neutral", group: "Momentum", label: "RSI(14) 45–55", test: rsiIn(45, 55) },
-  { id: "rsi_strong", group: "Momentum", label: "RSI(14) 55–70", test: rsiIn(55, 70) },
-  { id: "rsi_overbought", group: "Momentum", label: "RSI(14) 70 or above — overbought", test: rsiIn(70, 101) },
-  { id: "up_streak", group: "Momentum", label: "3 or more up days in a row", test: (c, i) => c.streak[i] >= 3 },
-  { id: "down_streak", group: "Momentum", label: "3 or more down days in a row", test: (c, i) => c.streak[i] <= -3 },
+const gt = (a: number | null, b: number | null) => a !== null && b !== null && a > b;
+const lt = (a: number | null, b: number | null) => a !== null && b !== null && a < b;
+/** First close above (dir 1) or below (dir −1) a level that the previous close had not crossed. */
+const crossesLevel = (c: Context, i: number, level: number | null, dir: 1 | -1) =>
+  level !== null && i > 0 && (dir === 1 ? c.closes[i] > level && c.closes[i - 1] <= level : c.closes[i] < level && c.closes[i - 1] >= level);
+const NEAR = 0.01;
+const insideBar = (c: Context, j: number) => j > 0 && c.bars[j].high < c.bars[j - 1].high && c.bars[j].low > c.bars[j - 1].low;
+
+const PRICE_ACTION: Setup[] = [
+  { id: "pa_hh_hl", group: "Swing structure", label: "Higher high and higher low — uptrend structure", test: (c, i) => gt(c.swings.hiLast[i], c.swings.hiPrev[i]) && gt(c.swings.loLast[i], c.swings.loPrev[i]) },
+  { id: "pa_lh_ll", group: "Swing structure", label: "Lower high and lower low — downtrend structure", test: (c, i) => lt(c.swings.hiLast[i], c.swings.hiPrev[i]) && lt(c.swings.loLast[i], c.swings.loPrev[i]) },
+  { id: "pa_lh_hl", group: "Swing structure", label: "Lower high but higher low — range narrowing", test: (c, i) => lt(c.swings.hiLast[i], c.swings.hiPrev[i]) && gt(c.swings.loLast[i], c.swings.loPrev[i]) },
+  { id: "pa_hh_ll", group: "Swing structure", label: "Higher high but lower low — range widening", test: (c, i) => gt(c.swings.hiLast[i], c.swings.hiPrev[i]) && lt(c.swings.loLast[i], c.swings.loPrev[i]) },
+  { id: "pa_breakout", group: "Breakout", label: "Closed above the last swing high (resistance) today", test: (c, i) => crossesLevel(c, i, c.swings.hiLast[i], 1) },
+  { id: "pa_breakdown", group: "Breakout", label: "Closed below the last swing low (support) today", test: (c, i) => crossesLevel(c, i, c.swings.loLast[i], -1) },
+  {
+    id: "pa_support_bounce",
+    group: "Support & resistance",
+    label: "Bounced off support — low within 1% of the last swing low, closed up and above it",
+    test: (c, i) => {
+      const lvl = c.swings.loLast[i];
+      const b = c.bars[i];
+      return lvl !== null && Math.abs(b.low / lvl - 1) <= NEAR && b.close > lvl && b.close > b.open;
+    },
+  },
+  {
+    id: "pa_resistance_reject",
+    group: "Support & resistance",
+    label: "Rejected at resistance — high within 1% of the last swing high, closed down and below it",
+    test: (c, i) => {
+      const lvl = c.swings.hiLast[i];
+      const b = c.bars[i];
+      return lvl !== null && Math.abs(b.high / lvl - 1) <= NEAR && b.close < lvl && b.close < b.open;
+    },
+  },
+  { id: "pa_inside_up", group: "Inside bar", label: "Broke out of yesterday's inside bar upward (closed above its high)", test: (c, i) => insideBar(c, i - 1) && c.closes[i] > c.bars[i - 1].high },
+  { id: "pa_inside_down", group: "Inside bar", label: "Broke out of yesterday's inside bar downward (closed below its low)", test: (c, i) => insideBar(c, i - 1) && c.closes[i] < c.bars[i - 1].low },
+  { id: "pa_w_uptrend", group: "Weekly structure", label: "Weekly chart: higher high and higher low", test: (c, i) => gt(c.weeklySwings.hiLast[i], c.weeklySwings.hiPrev[i]) && gt(c.weeklySwings.loLast[i], c.weeklySwings.loPrev[i]) },
+  { id: "pa_w_downtrend", group: "Weekly structure", label: "Weekly chart: lower high and lower low", test: (c, i) => lt(c.weeklySwings.hiLast[i], c.weeklySwings.hiPrev[i]) && lt(c.weeklySwings.loLast[i], c.weeklySwings.loPrev[i]) },
+  { id: "pa_w_breakout", group: "Weekly structure", label: "Closed above the last weekly swing high today", test: (c, i) => crossesLevel(c, i, c.weeklySwings.hiLast[i], 1) },
+  { id: "pa_w_breakdown", group: "Weekly structure", label: "Closed below the last weekly swing low today", test: (c, i) => crossesLevel(c, i, c.weeklySwings.loLast[i], -1) },
+];
+
+const INDICATOR_GROUPS = new Set(["Moving averages", "RSI"]);
+
+export const SETUPS: Setup[] = ([
+  ...PRICE_ACTION,
+  { id: "above_both", group: "Moving averages", label: "Above its 50- and 200-day averages", test: (c, i) => above(c.closes[i], c.sma50[i]) && above(c.closes[i], c.sma200[i]) },
+  { id: "below_both", group: "Moving averages", label: "Below its 50- and 200-day averages", test: (c, i) => below(c.closes[i], c.sma50[i]) && below(c.closes[i], c.sma200[i]) },
+  { id: "dip_in_uptrend", group: "Moving averages", label: "Below the 50-day but above the 200-day average", test: (c, i) => below(c.closes[i], c.sma50[i]) && above(c.closes[i], c.sma200[i]) },
+  { id: "rally_in_downtrend", group: "Moving averages", label: "Above the 50-day but below the 200-day average", test: (c, i) => above(c.closes[i], c.sma50[i]) && below(c.closes[i], c.sma200[i]) },
+  { id: "golden_cross", group: "Moving averages", label: "50-day average crossed above the 200-day (last 20 days)", test: (c, i) => crossed(c, i, 1) },
+  { id: "death_cross", group: "Moving averages", label: "50-day average crossed below the 200-day (last 20 days)", test: (c, i) => crossed(c, i, -1) },
+  { id: "rsi_oversold", group: "RSI", label: "RSI(14) below 30 — oversold", test: rsiIn(0, 30) },
+  { id: "rsi_weak", group: "RSI", label: "RSI(14) 30–45", test: rsiIn(30, 45) },
+  { id: "rsi_neutral", group: "RSI", label: "RSI(14) 45–55", test: rsiIn(45, 55) },
+  { id: "rsi_strong", group: "RSI", label: "RSI(14) 55–70", test: rsiIn(55, 70) },
+  { id: "rsi_overbought", group: "RSI", label: "RSI(14) 70 or above — overbought", test: rsiIn(70, 101) },
+  { id: "up_streak", group: "Streaks", label: "3 or more up days in a row", test: (c, i) => c.streak[i] >= 3 },
+  { id: "down_streak", group: "Streaks", label: "3 or more down days in a row", test: (c, i) => c.streak[i] <= -3 },
   { id: "near_high", group: "52-week range", label: "Within 2% of its 52-week high", test: (c, i) => c.closes[i] >= c.high52[i] * 0.98 },
   { id: "pullback", group: "52-week range", label: "5–10% below its 52-week high", test: (c, i) => c.closes[i] < c.high52[i] * 0.95 && c.closes[i] >= c.high52[i] * 0.9 },
   { id: "correction", group: "52-week range", label: "10–20% below its 52-week high", test: (c, i) => c.closes[i] < c.high52[i] * 0.9 && c.closes[i] >= c.high52[i] * 0.8 },
@@ -108,7 +216,7 @@ export const SETUPS: Setup[] = [
     label: /candle$/i.test(p.name) ? p.name : `${p.name} candle`,
     test: (c: Context, i: number) => c.patterns[i].has(id),
   })),
-];
+] as Setup[]).map((s) => ({ ...s, priceAction: !INDICATOR_GROUPS.has(s.group) }));
 
 export interface Odds {
   /** All occurrences with a known outcome. */

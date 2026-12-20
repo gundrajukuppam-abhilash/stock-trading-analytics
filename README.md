@@ -16,7 +16,7 @@ book, P&L, charges and habits.
 | **Insights** | Plain-language callouts: break-even win rate vs actual, holding losers longer than winners, charges eating profits, overtrading on busy days, loss concentration in a few symbols, best/worst weekday. |
 | **Trade log** | Every round trip with entry/exit, holding time, gross, charges and net. CSV export. |
 | **Algo trading** | Multi-timeframe price-action strategy (weekly bias → daily PDH/PDL → 15-minute entry) with a **backtest** on Kite historical data and **paper trading** on live prices. Simulation only — never places orders. |
-| **Nifty analysis** (no login) | Public page at `/nifty`, also a dashboard tab, in three sections. **Moves & σ:** daily, weekly and monthly standard deviation, a histogram against the bell curve, expected ranges, σ by year and the biggest moves. **Price action:** daily, weekly and monthly candlestick charts with 20/50/200 moving averages, swing highs and lows, trend structure, support and resistance, and the latest candle patterns. **Pattern outlook:** the 20 most similar past 20-day paths and what followed, the range they imply, odds after 27 price-action setups compared with normal, and a walk-forward track record of the method. |
+| **Nifty analysis** (no login) | Public page at `/nifty`, also a dashboard tab, in four sections. **Moves & σ:** daily, weekly and monthly standard deviation, a histogram against the bell curve, expected ranges, σ by year and the biggest moves. **Price action:** daily, weekly and monthly candlestick charts with 20/50/200 moving averages, swing highs and lows, trend structure, support and resistance, and the latest candle patterns. **15-min channels:** a rule-drawn broad channel (10-candle swings over 20 sessions), an intraday channel (2-candle swings, anchored today) and an optional hand-drawn one, with each line's value for the next candle and the session ahead, the top/bottom rejection and middle-line break setups on the last completed candle, what the next close must do to trigger each, and a walk-forward test of every setup on the ~60 sessions of 15-minute data Yahoo provides. **Pattern outlook:** the 20 most similar past 20-day paths and what followed, the range they imply, odds after 41 setups (30 pure price action — swing structure, breakouts, support and resistance, inside bars, weekly structure, candles — plus 11 moving-average and RSI setups) compared with normal, and a walk-forward track record of the method. |
 
 ### Algo trading (simulation only)
 
@@ -48,7 +48,7 @@ known). It then summarises what followed. The page also runs a walk-forward test
 using only data available at each date. On Nifty 2007–2026 it got the direction right 50–54% of the time, against 57–61% for
 simply saying "higher", and the correlation between its calls and what happened is about 0. The page shows those numbers
 above the outlook. Setup odds (trend, RSI, streaks, 52-week range, big days and candle patterns) are compared with the normal
-odds by a two-standard-error test on independent episodes. None of the 27 setups currently passes.
+odds by a two-standard-error test on independent episodes. None of the 41 setups currently passes, including the 14 swing-structure, breakout, support/resistance, inside-bar and weekly ones.
 
 ### Why there's a tradebook upload
 

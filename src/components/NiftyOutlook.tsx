@@ -363,21 +363,31 @@ function SetupsCard({
   showAll: boolean;
   setShowAll: (v: boolean) => void;
 }) {
-  const rows = results.filter((r) => showAll || active.has(r.setup.id));
-  const anyReal = results.some((r) => r.verdict === "better" || r.verdict === "worse");
+  const [paOnly, setPaOnly] = useState(false);
+  const pool = results.filter((r) => !paOnly || r.setup.priceAction);
+  const rows = pool.filter((r) => showAll || active.has(r.setup.id));
+  const anyReal = pool.some((r) => r.verdict === "better" || r.verdict === "worse");
   return (
     <div className="card">
       <div className="card-head">
-        <h2>{showAll ? "All price-action setups" : "Today's setups"} and what followed</h2>
+        <h2>{showAll ? "All setups" : "Today's setups"} and what followed</h2>
         <button className="btn btn-sm" onClick={() => setShowAll(!showAll)}>
           {showAll ? "Only today's" : "Show all setups"}
+        </button>
+      </div>
+      <div className="seg" role="tablist" aria-label="Setup type" style={{ marginBottom: 8 }}>
+        <button role="tab" aria-selected={!paOnly} onClick={() => setPaOnly(false)}>
+          All ({results.length})
+        </button>
+        <button role="tab" aria-selected={paOnly} onClick={() => setPaOnly(true)}>
+          Price action only ({results.filter((r) => r.setup.priceAction).length})
         </button>
       </div>
       <div className="muted small" style={{ marginBottom: 8 }}>
         Normally Nifty is higher {horizon} trading days later on {pct(base, 0)} of days.{" "}
         {anyReal
           ? "Rows marked better or worse beat that by more than chance."
-          : `None of the ${results.length} setups tracked has shifted those odds by more than chance would.`}
+          : `None of the ${pool.length} setups tracked has shifted those odds by more than chance would.`}
       </div>
       <div className="table-wrap">
         <table>
