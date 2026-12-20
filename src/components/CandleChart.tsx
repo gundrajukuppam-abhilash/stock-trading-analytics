@@ -38,7 +38,7 @@ export interface TradeMark {
   label: string;
 }
 
-/** A horizontal price line from candle `from` to the right edge, labelled at the edge. */
+/** A horizontal price line from candle `from` to the right edge, labelled on the line itself (every screen size). */
 export interface PriceLine {
   key: string;
   from: number;
@@ -46,6 +46,16 @@ export interface PriceLine {
   label: string;
   color: string;
   dash?: boolean;
+}
+
+/** A labelled point, e.g. a possible opening price in the projected area. */
+export interface PointMark {
+  key: string;
+  i: number;
+  price: number;
+  label: string;
+  color: string;
+  strong?: boolean;
 }
 
 export interface Marker {
@@ -81,6 +91,7 @@ export default function CandleChart({
   draft = [],
   trades = [],
   lines = [],
+  points = [],
   forming = false,
   overlay,
   height = 380,
@@ -104,6 +115,7 @@ export default function CandleChart({
   draft?: { i: number; price: number }[];
   trades?: TradeMark[];
   lines?: PriceLine[];
+  points?: PointMark[];
   /** The last bar is still forming: draw it faded. */
   forming?: boolean;
   /** Drawn over the top-left of the plot. */
@@ -136,7 +148,7 @@ export default function CandleChart({
       hi = Math.max(hi, b.high);
     }
     for (const o of overlays) for (const v of o.values) if (v !== null) (lo = Math.min(lo, v)), (hi = Math.max(hi, v));
-    for (const l of lines) (lo = Math.min(lo, l.price)), (hi = Math.max(hi, l.price));
+    for (const l of [...lines, ...points]) (lo = Math.min(lo, l.price)), (hi = Math.max(hi, l.price));
     // Show channels, but never let a far-away (broken) one squash the candles.
     const span = hi - lo;
     const end = bars.length - 1 + future;
@@ -151,7 +163,7 @@ export default function CandleChart({
     lo -= pad;
     hi += pad;
     return { lo, hi, y: (v: number) => M.top + ((hi - v) / (hi - lo)) * plotH };
-  }, [bars, overlays, channels, lines, future, plotH]);
+  }, [bars, overlays, channels, lines, points, future, plotH]);
 
   const n = bars.length;
   const band = plotW / Math.max(1, n + future);
@@ -183,7 +195,6 @@ export default function CandleChart({
   // Right-edge labels (moving-average ends and levels) are laid out together so they never overlap.
   const lastX = n - 1 + future;
   const sideLabels = [
-    ...lines.map((l) => ({ key: `p${l.key}`, text: l.label, color: l.color, y: y(l.price), strong: true })),
     // Channel lines are labelled with their value at the next candle.
     ...channels.flatMap((c) => {
       const d = c.m * (n - c.at);
@@ -201,6 +212,11 @@ export default function CandleChart({
   ]
     .filter((v): v is { key: string; text: string; color: string | null; y: number; strong: boolean } => v !== null)
     .sort((a, b) => a.y - b.y);
+  // Price-line labels sit just above their line, at its right end; close lines are spread apart.
+  const lineLabels = lines
+    .map((l) => ({ key: l.key, text: l.label, color: l.color, y: y(l.price) - 5 }))
+    .sort((a, b) => a.y - b.y);
+  for (let i = 1; i < lineLabels.length; i++) lineLabels[i].y = Math.max(lineLabels[i].y, lineLabels[i - 1].y + 13);
   for (let i = 1; i < sideLabels.length; i++) sideLabels[i].y = Math.max(sideLabels[i].y, sideLabels[i - 1].y + 13);
   const overflow = sideLabels.length ? sideLabels[sideLabels.length - 1].y - (M.top + plotH) : 0;
   if (overflow > 0) for (const l of sideLabels) l.y -= overflow;
@@ -289,6 +305,23 @@ export default function CandleChart({
           });
           return <path key={o.label} d={d} fill="none" stroke={o.color} strokeWidth={2} strokeLinejoin="round" />;
         })}
+        {lineLabels.map((l) => (
+          <text
+            key={`ll${l.key}`}
+            x={x(lastX) - 2}
+            y={l.y}
+            textAnchor="end"
+            fontSize={11}
+            fontWeight={700}
+            fill={l.color}
+            stroke="var(--surface)"
+            strokeWidth={3}
+            strokeLinejoin="round"
+            paintOrder="stroke"
+          >
+            {l.text}
+          </text>
+        ))}
         {right > 60 &&
           sideLabels.map((l) => (
             <text key={l.key} x={M.left + plotW + 6} y={l.y} dy="0.32em" fontSize={11} fontWeight={l.strong ? 600 : 400} fill={l.strong ? "var(--text)" : "var(--text-2)"}>
@@ -329,6 +362,15 @@ export default function CandleChart({
             </g>
           );
         })}
+
+        {points.map((p) => (
+          <g key={p.key} opacity={p.strong ? 1 : 0.55}>
+            <rect x={x(p.i) - 5} y={y(p.price) - 5} width={10} height={10} transform={`rotate(45 ${x(p.i)} ${y(p.price)})`} fill={p.color} stroke="var(--surface)" strokeWidth={1} />
+            <text x={x(p.i) + 10} y={y(p.price)} dy="0.32em" fontSize={10} fontWeight={p.strong ? 700 : 500} fill={p.color}>
+              {p.label}
+            </text>
+          </g>
+        ))}
 
         {draft.length >= 2 && (
           <line x1={x(draft[0].i)} y1={y(draft[0].price)} x2={x(draft[1].i)} y2={y(draft[1].price)} stroke="var(--series-2)" strokeWidth={2} strokeDasharray="5 3" />

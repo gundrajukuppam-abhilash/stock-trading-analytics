@@ -3,8 +3,9 @@
 import { useEffect, useState } from "react";
 import { fmtDate } from "@/lib/format";
 import { SETUP_LABEL } from "@/lib/nifty-channels";
-import { DEFAULT_SETTINGS, type TraderSettings } from "@/lib/nifty-options";
+import { type CallPlan, DEFAULT_SETTINGS, type TraderSettings } from "@/lib/nifty-options";
 import type { DayPlan, PlannedTrade } from "@/lib/nifty-plan";
+import type { GapKind, GapStats, Scenario } from "@/lib/nifty-scenarios";
 
 const STORE = "tl_trader_settings";
 export const rs = (n: number) => `₹${Math.round(Math.abs(n)).toLocaleString("en-IN")}`;
@@ -97,8 +98,10 @@ export function PlanPanel({
   labelOf,
   watch,
   preview,
+  next = null,
   onHide,
 }: {
+  next?: NextTrade | null;
   today: DayPlan | null;
   dayLabel: string;
   /** The session is over: the advice is for the next one. */
@@ -116,7 +119,7 @@ export function PlanPanel({
   return (
     <div style={box}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-        {open ? <Open t={open} ltp={ltp} labelOf={labelOf} /> : today?.blocked ? <Blocked text={today.blocked} /> : <Wait watch={watch} preview={preview} labelOf={labelOf} next={nextSession} />}
+        {open ? <Open t={open} ltp={ltp} labelOf={labelOf} /> : today?.blocked ? <Blocked text={today.blocked} /> : <Wait watch={watch} preview={preview} labelOf={labelOf} next={nextSession} trade={next} />}
         <button onClick={onHide} aria-label="Hide trade panel" style={{ alignSelf: "flex-start", background: "none", border: 0, color: "var(--text-2)", cursor: "pointer", fontSize: 14, lineHeight: 1 }}>
           ×
         </button>
@@ -172,7 +175,17 @@ function Blocked({ text }: { text: string }) {
   );
 }
 
-function Wait({ watch, preview, labelOf, next }: { watch: { channel: string; text: string }[]; preview: string | null; labelOf: (k: string) => string; next: boolean }) {
+/** The next likely long trade from the current price, if it triggers. */
+export interface NextTrade {
+  label: string;
+  setup: string;
+  entry: number;
+  stop: number;
+  target: number;
+  plan: CallPlan | null;
+}
+
+function Wait({ watch, preview, labelOf, next, trade }: { watch: { channel: string; text: string }[]; preview: string | null; labelOf: (k: string) => string; next: boolean; trade?: NextTrade | null }) {
   return (
     <div>
       <div style={{ fontWeight: 700, fontSize: 13 }}>{next ? "◆ Market closed — next session, wait for:" : "◆ WAIT — no call to buy now"}</div>
@@ -181,7 +194,123 @@ function Wait({ watch, preview, labelOf, next }: { watch: { channel: string; tex
           <strong>{labelOf(w.channel)}:</strong> {w.text}
         </div>
       ))}
-      {preview && <div className="muted">{preview}</div>}
+      {trade ? (
+        <div style={{ marginTop: 4 }}>
+          <div>
+            <strong>Next likely:</strong> {trade.label} {trade.setup.toLowerCase()} — buy above {pts(trade.entry)}
+            {trade.plan && ` (${trade.plan.lots} × ${trade.plan.strike} CE ≈ ₹${trade.plan.premium.toFixed(0)})`}
+          </div>
+          <div>
+            <span className="neg">SL {pts(trade.stop)}</span>
+            {trade.plan && <span className="neg"> (CE ≈ ₹{trade.plan.premiumStop.toFixed(0)}, risk {rs(trade.plan.risk)})</span>} ·{" "}
+            <span className="pos">Target {pts(trade.target)}</span>
+            {trade.plan && <span className="pos"> (CE ≈ ₹{trade.plan.premiumTarget.toFixed(0)})</span>}
+          </div>
+        </div>
+      ) : (
+        preview && <div className="muted">{preview}</div>
+      )}
+    </div>
+  );
+}
+
+const GAP_LABEL: Record<GapKind, string> = { up: "Gap up", flat: "Flat", down: "Gap down" };
+
+/** After the close: tomorrow's plan for a gap-up, flat or gap-down open. */
+export function ScenarioPanel({
+  day,
+  scenarios,
+  stats,
+  pick,
+  onPick,
+  lastDay,
+  onHide,
+}: {
+  day: string;
+  scenarios: Scenario[];
+  stats: GapStats;
+  pick: GapKind;
+  onPick: (k: GapKind) => void;
+  lastDay: { label: string; trades: number; net: number } | null;
+  onHide: () => void;
+}) {
+  const sc = scenarios.find((x) => x.kind === pick)!;
+  const pct = (v: number) => `${v >= 0 ? "+" : "−"}${Math.abs(v * 100).toFixed(2)}%`;
+  const sub = (k: GapKind) => (k === "up" ? `${pct(stats.up.typical)} · ${Math.round(stats.up.share * 100)}%` : k === "down" ? `${pct(stats.down.typical)} · ${Math.round(stats.down.share * 100)}%` : `±0.2% · ${Math.round(stats.flat.share * 100)}%`);
+  const t = sc.best;
+  return (
+    <div style={box}>
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+        <div style={{ fontWeight: 700, fontSize: 13 }}>Plan for {fmtDate(day).replace(/ \d{2,4}$/, "")} · by how it opens</div>
+        <button onClick={onHide} aria-label="Hide trade panel" style={{ background: "none", border: 0, color: "var(--text-2)", cursor: "pointer", fontSize: 14, lineHeight: 1 }}>
+          ×
+        </button>
+      </div>
+      <div className="seg" role="tablist" aria-label="Opening scenario" style={{ margin: "6px 0", display: "flex" }}>
+        {(["up", "flat", "down"] as GapKind[]).map((k) => (
+          <button key={k} role="tab" aria-selected={pick === k} onClick={() => onPick(k)} style={{ flex: 1, padding: "3px 6px", lineHeight: 1.25 }}>
+            <div style={{ fontSize: 12 }}>
+              {k === "up" ? "▲ " : k === "down" ? "▼ " : "◆ "}
+              {GAP_LABEL[k]}
+            </div>
+            <div style={{ fontSize: 10, fontWeight: 400 }}>{sub(k)}</div>
+          </button>
+        ))}
+      </div>
+      <div className="muted">
+        Opens ≈ {pts(sc.open)} · {GAP_LABEL[pick].toLowerCase()} days are {Math.round(sc.share * 100)}% of the last {stats.sessions} sessions
+      </div>
+      {t && t.plan ? (
+        <div style={{ marginTop: 4 }}>
+          <div style={{ fontWeight: 700, color: "var(--profit)", fontSize: 13 }}>
+            ▲ Better trade: BUY {t.plan.lots} × NIFTY {t.plan.strike} CE · {shortDate(t.plan.expiry)}
+          </div>
+          <div>
+            {SETUP_LABEL[t.setup]} on the {t.label} channel
+          </div>
+          <div>
+            <strong>When:</strong> {t.trigger}
+          </div>
+          <div>
+            Entry ≈ {pts(t.entry)} · <span className="neg">SL {pts(t.stop)}</span> · <span className="pos">T {pts(t.target)}</span> · else exit 15:15
+          </div>
+          <div className="muted">
+            Premium ≈ ₹{t.plan.premium.toFixed(0)} · risk {rs(t.plan.risk)} · reward:risk {(t.reward / t.risk).toFixed(1)} on paper
+          </div>
+          {t.record && t.record.trades > 0 && (
+            <div className="muted">
+              Last 60 sessions: {t.record.trades} trades, {Math.round((t.record.wins / t.record.trades) * 100)}% gained, target reached {t.record.targets}×
+            </div>
+          )}
+          {sc.others.length > 0 && (
+            <div className="muted" style={{ marginTop: 2 }}>
+              Else: {sc.others.map((o) => `${o.label} ${SETUP_LABEL[o.setup].toLowerCase()} near ${pts(o.entry)}`).join(" · ")}
+            </div>
+          )}
+          {t.distance > 0 && <div className="muted">Not at the open — price must move ≈ {pts(t.distance)} points first. If it doesn&apos;t trigger, no trade.</div>}
+        </div>
+      ) : (
+        <div style={{ marginTop: 4 }}>
+          <strong>No call worth buying</strong> — no long setup pays 1.5× its risk from this open. Wait for the intraday channel to form.
+        </div>
+      )}
+      <details style={{ marginTop: 4 }}>
+        <summary className="muted" style={{ cursor: "pointer" }}>
+          Where this open sits
+        </summary>
+        {sc.notes.map((n) => (
+          <div key={n}>· {n}</div>
+        ))}
+      </details>
+      {lastDay && lastDay.trades > 0 && (
+        <div className="muted" style={{ marginTop: 4 }}>
+          {lastDay.label}: {lastDay.trades} trade{lastDay.trades > 1 ? "s" : ""} ·{" "}
+          <span className={lastDay.net > 0 ? "pos" : lastDay.net < 0 ? "neg" : ""}>≈ {signedRs(lastDay.net)}</span>
+        </div>
+      )}
+      <div className="muted" style={{ marginTop: 4, fontSize: 11 }}>
+        Scenarios, not a forecast · levels from the channels projected to 09:30 · rules, not advice · premiums estimated
+      </div>
     </div>
   );
 }
