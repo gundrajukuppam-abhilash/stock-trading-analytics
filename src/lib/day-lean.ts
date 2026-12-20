@@ -8,7 +8,7 @@
  * Only candles completed before the session count, so the lean is fixed for the day.
  */
 import { type Bar15, type Channel, fallingChannel, type Frame, type FrameId, intradayChannel, lineAt, risingChannel } from "./nifty-channels";
-import type { Side } from "./nifty-plan";
+import type { DaySide } from "./nifty-plan";
 
 export type Lean = "positive" | "negative" | "flat";
 /** The vote total needed for a positive or negative day. */
@@ -84,5 +84,5 @@ export function dayLean(frames: HigherFrame[], day: string): LeanRead {
   return { lean: score >= LEAN_MIN ? "positive" : score <= -LEAN_MIN ? "negative" : "flat", score, votes };
 }
 
-/** Lean → the side calls are taken on (null on a flat day: either side). */
-export const leanSide = (l: Lean): Side | null => (l === "positive" ? "up" : l === "negative" ? "down" : null);
+/** Lean → the side calls are taken on; a flat day takes no calls. */
+export const leanSide = (l: Lean): DaySide => (l === "positive" ? "up" : l === "negative" ? "down" : "none");

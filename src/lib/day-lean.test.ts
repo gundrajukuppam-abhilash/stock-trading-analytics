@@ -21,6 +21,6 @@ describe("channel votes", () => {
     expect(channelVote(ch("best fit", 0), 190, 10).vote).toBe(-1);
   });
   it("maps the lean to a side", () => {
-    expect([leanSide("positive"), leanSide("negative"), leanSide("flat")]).toEqual(["up", "down", null]);
+    expect([leanSide("positive"), leanSide("negative"), leanSide("flat")]).toEqual(["up", "down", "none"]);
   });
 });
