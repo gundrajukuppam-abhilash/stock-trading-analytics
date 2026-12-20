@@ -67,7 +67,7 @@ export function SignalChart({
       if (e) {
         if (t.direction === "LONG") e.longEntry = t.entryPrice;
         else e.shortEntry = t.entryPrice;
-        e.events.push(`${t.direction === "LONG" ? "▲ Buy" : "▼ Sell"} ${fmtPx(t.entryPrice)} — ${t.signal}`);
+        e.events.push(`${t.direction === "LONG" ? "▲ Buy CE" : "▼ Buy PE"} ${fmtPx(t.entryPrice)} — ${t.signal}`);
       }
       const x = t.exitTime && t.exitReason !== "open" ? byTime.get(t.exitTime) : undefined;
       if (x && t.exitPrice != null) {
@@ -208,8 +208,8 @@ export function SignalChart({
       </ResponsiveContainer>
     </ZoomFrame>
       <div className="legend" style={{ marginTop: 6, flexWrap: "wrap" }}>
-        <span className="pos">▲ Buy</span>
-        <span className="neg">▼ Sell</span>
+        <span className="pos">▲ Buy CE</span>
+        <span className="neg">▼ Buy PE</span>
         <span>● Exit</span>
         <span>┄ PDH / PDL</span>
       </div>

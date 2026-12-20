@@ -17,10 +17,10 @@ const fmtWhen = (iso: string) =>
   new Date(iso).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata" });
 
 const SETUP_LABEL: Record<SetupState, string> = {
-  long_active: "Long active",
-  short_active: "Short active",
-  watch_long: "Watch long",
-  watch_short: "Watch short",
+  long_active: "Buy CE active",
+  short_active: "Buy PE active",
+  watch_long: "Watch CE",
+  watch_short: "Watch PE",
   none: "No setup",
 };
 
@@ -193,11 +193,11 @@ export default function SignalsTab({ demo }: { demo: boolean }) {
       )}
 
       <div className="tiles">
-        <CountTile label="Long active" value={counts.long_active} tone="pos" onClick={() => setFilter("active")} />
-        <CountTile label="Short active" value={counts.short_active} tone="neg" onClick={() => setFilter("active")} />
+        <CountTile label="Buy CE active" value={counts.long_active} tone="pos" onClick={() => setFilter("active")} />
+        <CountTile label="Buy PE active" value={counts.short_active} tone="neg" onClick={() => setFilter("active")} />
         <CountTile label="New signals" value={counts.fresh} onClick={() => setFilter("fresh")} />
-        <CountTile label="Watch long" value={counts.watch_long} tone="pos" onClick={() => setFilter("watch_long")} />
-        <CountTile label="Watch short" value={counts.watch_short} tone="neg" onClick={() => setFilter("watch_short")} />
+        <CountTile label="Watch CE" value={counts.watch_long} tone="pos" onClick={() => setFilter("watch_long")} />
+        <CountTile label="Watch PE" value={counts.watch_short} tone="neg" onClick={() => setFilter("watch_short")} />
       </div>
 
       {selected && series.get(selected) && results.get(selected) && (
@@ -215,8 +215,8 @@ export default function SignalsTab({ demo }: { demo: boolean }) {
             <option value="all">All 50 stocks</option>
             <option value="active">Active trades</option>
             <option value="fresh">New signals</option>
-            <option value="watch_long">Watch long</option>
-            <option value="watch_short">Watch short</option>
+            <option value="watch_long">Watch CE</option>
+            <option value="watch_short">Watch PE</option>
           </select>
           <input placeholder="Search" value={query} onChange={(e) => setQuery(e.target.value)} style={{ flex: "1 1 160px" }} />
           <span className="muted small">{rows.length}</span>
@@ -363,7 +363,7 @@ function Detail({ item, s, r, onClose }: { item: UniverseItem; s: ScanSeries; r:
               {trades.map((t) => (
                 <tr key={`${t.entryTime}-${t.signal}`} onClick={() => setPicked(t)} className={picked === t ? "is-selected" : undefined} style={{ cursor: "pointer" }}>
                   <td>{fmtWhen(t.entryTime)}</td>
-                  <td className={t.direction === "LONG" ? "pos" : "neg"}>{t.direction === "LONG" ? "▲ Buy" : "▼ Sell"}</td>
+                  <td className={t.direction === "LONG" ? "pos" : "neg"}>{t.direction === "LONG" ? "▲ Buy CE" : "▼ Buy PE"}</td>
                   <td className="num">{fmtPx(t.entryPrice)}</td>
                   <td className="num">{fmtPx(t.stop)}</td>
                   <td className="num">{fmtPx(t.target)}</td>
@@ -421,7 +421,7 @@ function SignalCell({ t, sessionDate }: { t: AlgoTrade | null; sessionDate: stri
   return (
     <span className="sig small" title={fmtWhen(t.entryTime)}>
       <strong className={t.direction === "LONG" ? "pos" : "neg"}>
-        {t.direction === "LONG" ? "▲ Buy" : "▼ Sell"} {fmtPx(t.entryPrice)}
+        {t.direction === "LONG" ? "▲ Buy CE" : "▼ Buy PE"} {fmtPx(t.entryPrice)}
         {fresh ? <> · <Outcome t={t} /></> : null}
       </strong>
       <span className="neg">SL {fmtPx(t.stop)}</span>
