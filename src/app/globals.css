@@ -159,3 +159,17 @@ fieldset:disabled { opacity: 0.6; }
 .seg-lg button { padding: 8px 18px; font-size: 14px; }
 .status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; padding: 2px 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); white-space: nowrap; }
 @media (max-width: 560px) { .hide-sm { display: none !important; } .topbar .btn { white-space: nowrap; } }
+
+/* ⓘ info buttons */
+.info { position: relative; display: inline-block; vertical-align: middle; margin-left: 4px; }
+.info-btn {
+  width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--text-2); background: var(--surface);
+  color: var(--text-2); font: italic 700 11px/1 Georgia, serif; cursor: pointer; padding: 0; display: inline-flex; align-items: center; justify-content: center;
+}
+.info-btn:hover, .info-btn[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
+.info-pop {
+  position: absolute; z-index: 30; top: 24px; left: -8px; width: min(320px, 80vw); padding: 10px 12px; border-radius: 8px;
+  background: var(--surface); border: 1px solid var(--border); box-shadow: 0 6px 24px rgba(0, 0, 0, 0.16);
+  color: var(--text); font-size: 13px; font-weight: 400; line-height: 1.45; text-align: left; white-space: normal; font-style: normal;
+}
+@media (max-width: 600px) { .info-pop { position: fixed; left: 5vw; right: 5vw; top: auto; bottom: 16px; width: auto; } }

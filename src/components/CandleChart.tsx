@@ -66,7 +66,14 @@ export interface Marker {
 }
 
 const M = { top: 12, right: 92, bottom: 26, left: 58 };
-const fmt = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 0 });
+/** Prices: whole rupees from 5,000 up (Nifty), more decimals for cheaper stocks. */
+const fmt = (n: number) => {
+  const a = Math.abs(n);
+  const d = a >= 5000 ? 0 : a >= 500 ? 1 : 2;
+  return n.toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d });
+};
+/** Axis ticks: only the decimals the step needs. */
+const tick = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 2 });
 
 function niceTicks(min: number, max: number, count = 5): number[] {
   const raw = (max - min) / count;
@@ -217,6 +224,21 @@ export default function CandleChart({
     .map((l) => ({ key: l.key, text: l.label, color: l.color, y: y(l.price) - 5 }))
     .sort((a, b) => a.y - b.y);
   for (let i = 1; i < lineLabels.length; i++) lineLabels[i].y = Math.max(lineLabels[i].y, lineLabels[i - 1].y + 13);
+  // A line label that would sit on a point's label (e.g. a possible opening) moves just below its line.
+  {
+    const right = x(lastX) - 2;
+    const labelled = points.some((q) => q.strong) ? points.filter((q) => q.strong) : points;
+    const hits = (ly: number, text: string) =>
+      labelled.some((pt) => {
+        const px0 = x(pt.i) + 10;
+        const px1 = px0 + pt.label.length * 6;
+        return Math.abs(y(pt.price) - ly) < 11 && px0 < right && px1 > right - text.length * 6.6;
+      });
+    for (const l of lineLabels) {
+      const line = lines.find((q) => q.key === l.key)!;
+      if (hits(l.y, l.text) && !hits(y(line.price) + 13, l.text)) l.y = y(line.price) + 13;
+    }
+  }
   for (let i = 1; i < sideLabels.length; i++) sideLabels[i].y = Math.max(sideLabels[i].y, sideLabels[i - 1].y + 13);
   const overflow = sideLabels.length ? sideLabels[sideLabels.length - 1].y - (M.top + plotH) : 0;
   if (overflow > 0) for (const l of sideLabels) l.y -= overflow;
@@ -231,7 +253,7 @@ export default function CandleChart({
           <g key={t}>
             <line x1={M.left} x2={M.left + plotW} y1={y(t)} y2={y(t)} stroke="var(--grid)" />
             <text x={M.left - 8} y={y(t)} dy="0.32em" textAnchor="end" fontSize={11} fill="var(--text-2)">
-              {fmt(t)}
+              {tick(t)}
             </text>
           </g>
         ))}
@@ -366,9 +388,11 @@ export default function CandleChart({
         {points.map((p) => (
           <g key={p.key} opacity={p.strong ? 1 : 0.55}>
             <rect x={x(p.i) - 5} y={y(p.price) - 5} width={10} height={10} transform={`rotate(45 ${x(p.i)} ${y(p.price)})`} fill={p.color} stroke="var(--surface)" strokeWidth={1} />
-            <text x={x(p.i) + 10} y={y(p.price)} dy="0.32em" fontSize={10} fontWeight={p.strong ? 700 : 500} fill={p.color}>
-              {p.label}
-            </text>
+            {(p.strong || !points.some((q) => q.strong)) && (
+              <text x={x(p.i) + 10} y={y(p.price)} dy="0.32em" fontSize={10} fontWeight={700} fill={p.color} stroke="var(--surface)" strokeWidth={3} paintOrder="stroke">
+                {p.label}
+              </text>
+            )}
           </g>
         ))}
 

@@ -3,8 +3,8 @@
  * channel lines projected into the next session and the same two long setups (middle-line break up,
  * bottom rejection). Levels are where a trigger would happen, not a forecast of where Nifty goes.
  */
-import { type Bar15, type Channel, lineAt, type SetupName, type SetupRecord, TOUCH } from "./nifty-channels";
-import { type CallPlan, planCall, type TraderSettings } from "./nifty-options";
+import { type Bar15, type Channel, candleOf, type Frame, lineAt, MAX_RISK, MIN_RISK, NIFTY_15M, px, type SetupName, type SetupRecord, touchFor } from "./nifty-channels";
+import { type CallPlan, NIFTY_OPTIONS, type OptionSpec, planCall, type TraderSettings } from "./nifty-options";
 
 export type GapKind = "up" | "flat" | "down";
 export const GAP_THRESHOLD = 0.002;
@@ -83,38 +83,43 @@ export interface Scenario {
 /** Reward must be at least this many times the risk for a trade to be picked. */
 export const MIN_REWARD_RISK = 1.5;
 /** Points a breakout candle typically closes beyond the line, and a stop's room below it. */
-const BREAK_BUFFER = 10;
-const STOP_ROOM = 25;
+const BREAK_PTS = 10;
+const STOP_PTS = 25;
 
-const r0 = (v: number) => Math.round(v).toLocaleString("en-IN");
+const r0 = px;
 
 /**
  * Candidate long setups for an opening price against one channel, valued at the 09:30 candle of the next
  * session (index `x`). Stops and entries are typical values for the rules, so they're approximate.
  */
-function candidates(c: ChannelInput, open: number, x: number): { trades: Omit<ScenarioTrade, "plan" | "record">[]; note: string } {
+function candidates(c: ChannelInput, open: number, x: number, f: Frame): { trades: Omit<ScenarioTrade, "plan" | "record">[]; note: string } {
   const { low, up, mid } = lineAt(c.ch, x);
+  const p = (v: number) => v * f.scale;
+  const TOUCH = touchFor(f);
+  const BREAK_BUFFER = p(BREAK_PTS);
+  const STOP_ROOM = p(STOP_PTS);
+  const far = p(30);
   const where =
-    open > up + 30
+    open > up + far
       ? `opens above the ${c.label} channel (${r0(up)}) — no long setup; don't chase`
-      : open < low - 30
+      : open < low - far
         ? `opens below the ${c.label} channel (${r0(low)}) — it would be broken; wait for a new one`
         : `opens in the ${open > mid ? "upper" : "lower"} half of the ${c.label} channel (${r0(low)}–${r0(up)})`;
-  if (open > up + 30 || open < low - 30) return { trades: [], note: where };
+  if (open > up + far || open < low - far) return { trades: [], note: where };
   const trades: Omit<ScenarioTrade, "plan" | "record">[] = [];
 
   // Middle-line break up: price has to be below the middle first, then close a green candle above it.
   {
     const entry = mid + TOUCH / 2 + BREAK_BUFFER / 2;
     const stop = mid - STOP_ROOM;
-    const risk = Math.max(entry - stop, 20);
+    const risk = Math.max(entry - stop, p(MIN_RISK));
     trades.push({
       channel: c.key,
       label: c.label,
       setup: "MIDDLE BREAK UP",
       trigger:
         open < mid
-          ? `A green 15-min candle closes above ${r0(mid + TOUCH / 2)} (${c.label} middle ${r0(mid)})`
+          ? `A green ${f.label} candle closes above ${r0(mid + TOUCH / 2)} (${c.label} middle ${r0(mid)})`
           : `Price first dips below ${r0(mid)}, then a green candle closes back above ${r0(mid + TOUCH / 2)}`,
       distance: open < mid ? mid - open : open - mid,
       entry,
@@ -127,7 +132,7 @@ function candidates(c: ChannelInput, open: number, x: number): { trades: Omit<Sc
   // Bottom rejection: price dips to the bottom line and a green candle closes above it.
   {
     const entry = low + TOUCH;
-    const risk = Math.max(entry - (low - 5 - BREAK_BUFFER), 20);
+    const risk = Math.max(entry - (low - p(5) - BREAK_BUFFER), p(MIN_RISK));
     trades.push({
       channel: c.key,
       label: c.label,
@@ -141,7 +146,7 @@ function candidates(c: ChannelInput, open: number, x: number): { trades: Omit<Sc
       reward: mid - entry,
     });
   }
-  return { trades: trades.filter((t) => t.reward > 0 && t.risk <= 100), note: where };
+  return { trades: trades.filter((t) => t.reward > 0 && t.risk <= p(MAX_RISK)), note: where };
 }
 
 /**
@@ -158,21 +163,27 @@ export function bestLongTrade(
   s: TraderSettings,
   vix: number | null,
   records: Partial<Record<string, SetupRecord[]>> | null,
+  f: Frame = NIFTY_15M,
+  /** null: no option sizing (daily / weekly holds), price levels only. */
+  opt: OptionSpec | null = NIFTY_OPTIONS,
 ): { best: ScenarioTrade | null; others: ScenarioTrade[]; notes: string[] } {
   const notes: string[] = [];
   const all: ScenarioTrade[] = [];
   for (const c of channels) {
-    const { trades, note } = candidates(c, price, x);
+    const { trades, note } = candidates(c, price, x, f);
     notes.push(note);
     for (const t of trades) {
       all.push({
         ...t,
-        plan: planCall(s, t.entry, day, time, vix, t.risk, t.reward),
+        plan: opt ? planCall(s, t.entry, day, time, vix, t.risk, t.reward, opt) : null,
         record: records?.[t.channel]?.find((r) => r.name === t.setup),
       });
     }
   }
-  const good = all.filter((t) => t.reward >= MIN_REWARD_RISK * t.risk && t.plan && t.plan.lots > 0);
+  const paying = all.filter((t) => t.reward >= MIN_REWARD_RISK * t.risk);
+  // Prefer trades a lot of which fits the limits; if none does, still show the levels (the plan says why it doesn't fit).
+  const fits = paying.filter((t) => !t.plan || t.plan.lots > 0);
+  const good = fits.length || !opt || !paying.some((t) => t.plan) ? fits : paying;
   good.sort((a, b) => a.distance - b.distance || b.reward / b.risk - a.reward / a.risk);
   return { best: good[0] ?? null, others: good.slice(1, 3), notes };
 }
@@ -185,11 +196,13 @@ export function tomorrowPlan(
   s: TraderSettings,
   vix: number | null,
   records: Partial<Record<string, SetupRecord[]>> | null,
+  f: Frame = NIFTY_15M,
+  opt: OptionSpec = NIFTY_OPTIONS,
 ): { day: string; scenarios: Scenario[] } {
   const last = bars[bars.length - 1];
   const day = nextSession(last.day);
-  // Setups are only taken from 09:30, the session's second candle.
-  const x = bars.length + 1;
+  // Setups are only taken from the trading window's first candle (09:30, the second 15-minute candle).
+  const x = bars.length + candleOf(f, f.tradeFrom);
   const opens: [GapKind, number, number][] = [
     ["up", last.close * (1 + stats.up.typical), stats.up.share],
     ["flat", last.close, stats.flat.share],
@@ -199,7 +212,7 @@ export function tomorrowPlan(
     kind,
     open,
     share,
-    ...bestLongTrade(channels, open, x, day, "09:30", { ...s, premiumOverride: null }, vix, records),
+    ...bestLongTrade(channels, open, x, day, f.tradeFrom, { ...s, premiumOverride: null }, vix, records, f, opt),
   }));
   return { day, scenarios };
 }

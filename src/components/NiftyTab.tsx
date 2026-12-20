@@ -46,7 +46,7 @@ type Section = "moves" | "price" | "channels" | "outlook";
 const SECTIONS: [Section, string][] = [
   ["moves", "Moves & σ"],
   ["price", "Price action"],
-  ["channels", "15-min channels"],
+  ["channels", "Channels · stocks"],
   ["outlook", "Pattern outlook"],
 ];
 

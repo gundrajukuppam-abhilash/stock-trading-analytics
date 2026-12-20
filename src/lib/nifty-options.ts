@@ -17,6 +17,33 @@ export interface TraderSettings {
 export const DEFAULT_SETTINGS: TraderSettings = { capital: 30000, maxLots: 3, lotSize: 65, dailyLoss: 4000 };
 
 export const STRIKE_STEP = 50;
+
+/** What kind of option contract is bought: Nifty weeklies, or a stock's monthly contract. */
+export interface OptionSpec {
+  strikeStep: number;
+  /** Stock options expire on the last Tuesday of the month; Nifty also has weekly (Tuesday) expiries. */
+  monthly: boolean;
+}
+export const NIFTY_OPTIONS: OptionSpec = { strikeStep: STRIKE_STEP, monthly: false };
+
+/**
+ * A typical NSE strike interval for a stock at this price. Exchanges set it per stock, so the real one can
+ * differ; it only moves which strike counts as at-the-money.
+ */
+export function stockStrikeStep(price: number): number {
+  return price < 250 ? 2.5 : price < 500 ? 5 : price < 1000 ? 10 : price < 2500 ? 20 : price < 5000 ? 50 : 100;
+}
+
+/** Last Tuesday of the month at least `minDays` calendar days away (the stock-option expiry). */
+export function monthlyExpiry(day: string, minDays = 2): string {
+  const d = new Date(`${day}T00:00:00Z`);
+  for (let m = 0; m < 3; m++) {
+    const end = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + m + 1, 0));
+    end.setUTCDate(end.getUTCDate() - ((end.getUTCDay() + 5) % 7));
+    if ((end.getTime() - d.getTime()) / 86400000 >= minDays) return end.toISOString().slice(0, 10);
+  }
+  return day;
+}
 const RATE = 0.06;
 
 function normCdf(x: number): number {
@@ -86,9 +113,11 @@ export function planCall(
   vix: number | null,
   indexRisk: number,
   indexReward: number,
+  opt: OptionSpec = NIFTY_OPTIONS,
 ): CallPlan | null {
-  const strike = Math.round(spot / STRIKE_STEP) * STRIKE_STEP;
-  const expiry = nextExpiry(day);
+  if (!(s.lotSize > 0)) return null;
+  const strike = Math.round(Math.round(spot / opt.strikeStep) * opt.strikeStep * 100) / 100;
+  const expiry = opt.monthly ? monthlyExpiry(day) : nextExpiry(day);
   const est = vix ? callPrice(spot, strike, yearsTo(expiry, day, time), vix / 100) : null;
   const premium = s.premiumOverride && s.premiumOverride > 0 ? s.premiumOverride : est?.price;
   if (!premium) return null;
