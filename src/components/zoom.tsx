@@ -1,7 +1,23 @@
 "use client";
 
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { type Range, fullRange, isZoomed, panRange, pinchRange, resizeRange, sliceBounds, zoomRange } from "@/lib/zoom";
+import {
+  type Range,
+  type YView,
+  Y_FULL,
+  applyY,
+  fullRange,
+  isYZoomed,
+  isZoomed,
+  panRange,
+  pinchRange,
+  resizeRange,
+  sliceBounds,
+  yPan,
+  yPinch,
+  yZoom,
+  zoomRange,
+} from "@/lib/zoom";
 
 export type Zoom = {
   n: number;
@@ -12,6 +28,12 @@ export type Zoom = {
   zoomed: boolean;
   /** Slice a series (of length n) to the visible window. */
   slice: <T>(data: T[]) => T[];
+  /** Price (vertical) zoom, as fractions of the auto-fitted range. */
+  yView: YView;
+  setYView: (v: YView) => void;
+  yZoomed: boolean;
+  /** Apply the price zoom to an auto-fitted [lo, hi]. */
+  applyY: (lo: number, hi: number) => [number, number];
 };
 
 /**
@@ -23,16 +45,23 @@ export function useZoom(n: number, opts: { resetKey?: string; initial?: (n: numb
   const start = () => (opts.initial ? opts.initial(n) : fullRange(n));
   const key = opts.resetKey ?? "";
   const [range, setRange] = useState<Range>(start);
+  const [yView, setYView] = useState<YView>(Y_FULL);
   const [last, setLast] = useState({ key, n });
   if (last.key !== key || last.n !== n) {
     setLast({ key, n });
     setRange(last.key !== key || last.n === 0 ? start() : resizeRange(range, last.n, n));
+    if (last.key !== key) setYView(Y_FULL);
   }
   const zoomBy = useCallback((f: number, a = 0.5) => setRange((r) => zoomRange(r, n, f, a)), [n]);
-  const reset = useCallback(() => setRange(fullRange(n)), [n]); // "Reset" always shows everything
+  // "Reset" always shows everything, in both directions.
+  const reset = useCallback(() => {
+    setRange(fullRange(n));
+    setYView(Y_FULL);
+  }, [n]);
   const [from, to] = sliceBounds(range, n);
   const slice = useCallback(<T,>(data: T[]) => data.slice(from, to), [from, to]);
-  return { n, range, setRange, zoomBy, reset, zoomed: isZoomed(range, n), slice };
+  const applyYView = useCallback((lo: number, hi: number) => applyY(yView, lo, hi), [yView]);
+  return { n, range, setRange, zoomBy, reset, zoomed: isZoomed(range, n), slice, yView, setYView, yZoomed: isYZoomed(yView), applyY: applyYView };
 }
 
 /**
@@ -41,8 +70,13 @@ export function useZoom(n: number, opts: { resetKey?: string; initial?: (n: numb
  *  - one-finger or mouse drag to pan sideways (when zoomed in)
  *  - trackpad pinch or Ctrl/⌘ + mouse wheel
  *  - +/−/reset buttons and double-click/double-tap to reset
- * `plotLeft`/`plotRight` are the pixel insets of the plot area inside the chart
- * (margins + Y-axis width), so anchors line up with the data.
+ * With `vertical`, also the price scale:
+ *  - two-finger pinch held one above the other (instead of side by side)
+ *  - drag up/down on the price axis to stretch/squeeze; double-click it to undo
+ *  - mouse drag pans up/down too once the price scale is zoomed
+ *  - Ctrl/⌘ + Shift + wheel
+ * `plotLeft`/`plotRight`/`plotTop`/`plotBottom` are the pixel insets of the plot area inside
+ * the chart (margins + axes), so anchors line up with the data.
  */
 export function ZoomFrame({
   zoom,
@@ -51,6 +85,9 @@ export function ZoomFrame({
   plotRight = 8,
   controls = true,
   controlsInline = false,
+  vertical = false,
+  plotTop = 0,
+  plotBottom = 0,
 }: {
   zoom: Zoom;
   children: ReactNode;
@@ -59,12 +96,17 @@ export function ZoomFrame({
   controls?: boolean;
   /** Put the buttons in a row above the chart instead of over its top-right corner. */
   controlsInline?: boolean;
+  /** Also zoom the price (vertical) scale; the chart must apply `zoom.applyY` to its price range. */
+  vertical?: boolean;
+  plotTop?: number;
+  plotBottom?: number;
 }) {
   const el = useRef<HTMLDivElement>(null);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const gesture = useRef<
-    | { kind: "pan"; x0: number; range: Range }
+    | { kind: "pan"; x0: number; y0: number; range: Range; view: YView }
     | { kind: "pinch"; d0: number; m0: number; range: Range }
+    | { kind: "ypinch"; d0: number; m0: number; view: YView }
     | null
   >(null);
   const lastTap = useRef({ t: 0, x: 0, y: 0 });
@@ -94,15 +136,27 @@ export function ZoomFrame({
     return Math.max(0, Math.min(1, (clientX - rect.left - plotLeft) / w));
   };
   const plotWidth = () => Math.max(1, el.current!.getBoundingClientRect().width - plotLeft - plotRight);
+  const plotHeight = () => Math.max(1, el.current!.getBoundingClientRect().height - plotTop - plotBottom);
+  /** 0 at the bottom of the plot, 1 at the top. */
+  const yFrac = (clientY: number) => {
+    const rect = el.current!.getBoundingClientRect();
+    return Math.max(0, Math.min(1, (rect.bottom - plotBottom - clientY) / plotHeight()));
+  };
 
   const begin = () => {
     const pts = [...pointers.current.values()];
-    const { range } = zoomRef.current;
+    const { range, yView } = zoomRef.current;
     if (pts.length >= 2) {
       const [a, b] = pts;
-      gesture.current = { kind: "pinch", d0: Math.hypot(a.x - b.x, a.y - b.y), m0: frac((a.x + b.x) / 2), range };
+      const dx = Math.abs(a.x - b.x);
+      const dy = Math.abs(a.y - b.y);
+      // Fingers one above the other: zoom prices. Side by side: zoom time.
+      gesture.current =
+        vertical && dy > dx * 1.2
+          ? { kind: "ypinch", d0: dy, m0: yFrac((a.y + b.y) / 2), view: yView }
+          : { kind: "pinch", d0: Math.hypot(a.x - b.x, a.y - b.y), m0: frac((a.x + b.x) / 2), range };
     } else if (pts.length === 1) {
-      gesture.current = { kind: "pan", x0: pts[0].x, range };
+      gesture.current = { kind: "pan", x0: pts[0].x, y0: pts[0].y, range, view: yView };
     } else gesture.current = null;
   };
 
@@ -131,12 +185,22 @@ export function ZoomFrame({
       const d = Math.hypot(a.x - b.x, a.y - b.y);
       moved.current = true;
       z.setRange(pinchRange(g.range, z.n, g.d0, d, g.m0, frac((a.x + b.x) / 2)));
-    } else if (isZoomed(g.range, z.n)) {
+    } else if (g.kind === "ypinch") {
+      const [a, b] = [...pointers.current.values()];
+      moved.current = true;
+      z.setYView(yPinch(g.view, g.d0, Math.abs(a.y - b.y), g.m0, yFrac((a.y + b.y) / 2)));
+    } else {
+      const xZoomed = isZoomed(g.range, z.n);
+      // Up/down drag pans prices only with a mouse: on touch it must keep scrolling the page.
+      const yDrag = vertical && e.pointerType === "mouse" && isYZoomed(g.view);
+      if (!xZoomed && !yDrag) return;
       const dx = e.clientX - g.x0;
-      if (Math.abs(dx) < 4 && !moved.current) return;
+      const dy = e.clientY - g.y0;
+      if (Math.hypot(dx, dy) < 4 && !moved.current) return;
       moved.current = true;
       el.current?.setPointerCapture?.(e.pointerId);
-      z.setRange(panRange(g.range, z.n, -dx / plotWidth()));
+      if (xZoomed) z.setRange(panRange(g.range, z.n, -dx / plotWidth()));
+      if (yDrag) z.setYView(yPan(g.view, dy / plotHeight()));
     }
   };
 
@@ -153,12 +217,39 @@ export function ZoomFrame({
       // Trackpad pinch arrives as ctrlKey + wheel; plain wheel keeps scrolling the page.
       if (!e.ctrlKey && !e.metaKey) return;
       e.preventDefault();
-      zoomRef.current.zoomBy(Math.exp(-e.deltaY * 0.01), frac(e.clientX));
+      const f = Math.exp(-e.deltaY * 0.01);
+      if (vertical && e.shiftKey) zoomRef.current.setYView(yZoom(zoomRef.current.yView, f, yFrac(e.clientY)));
+      else zoomRef.current.zoomBy(f, frac(e.clientX));
     };
     node.addEventListener("wheel", onWheel, { passive: false });
     return () => node.removeEventListener("wheel", onWheel);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [plotLeft, plotRight]);
+  }, [plotLeft, plotRight, plotTop, plotBottom, vertical]);
+
+  // Drag on the price axis: up stretches the price scale, down squeezes it.
+  const axisDrag = useRef<{ y0: number; view: YView } | null>(null);
+  const axisHandlers = {
+    onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => {
+      e.stopPropagation();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      axisDrag.current = { y0: e.clientY, view: zoomRef.current.yView };
+    },
+    onPointerMove: (e: React.PointerEvent) => {
+      const d = axisDrag.current;
+      if (!d) return;
+      e.stopPropagation();
+      zoomRef.current.setYView(yZoom(d.view, Math.exp(-(e.clientY - d.y0) / 120), 0.5));
+    },
+    onPointerUp: (e: React.PointerEvent) => {
+      e.stopPropagation();
+      axisDrag.current = null;
+    },
+    onDoubleClick: (e: React.MouseEvent) => {
+      e.stopPropagation();
+      zoomRef.current.setYView(Y_FULL);
+    },
+  };
+  const anyZoom = zoom.zoomed || zoom.yZoomed;
 
   return (
     <div className="zoom-frame">
@@ -170,7 +261,7 @@ export function ZoomFrame({
           <button type="button" className="zoom-btn" {...press(() => zoomRef.current.zoomBy(1.5))} aria-label="Zoom in">
             +
           </button>
-          {zoom.zoomed && (
+          {anyZoom && (
             <button type="button" className="zoom-btn zoom-reset" {...press(() => zoomRef.current.reset())}>
               Reset
             </button>
@@ -179,7 +270,7 @@ export function ZoomFrame({
       )}
       <div
         ref={el}
-        className={`zoom-surface${zoom.zoomed ? " is-zoomed" : ""}`}
+        className={`zoom-surface${anyZoom ? " is-zoomed" : ""}`}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -194,6 +285,15 @@ export function ZoomFrame({
         }}
       >
         {children}
+        {vertical && (
+          <div
+            className="zoom-yaxis"
+            title="Drag up/down to stretch prices"
+            style={{ top: plotTop, bottom: plotBottom, width: plotLeft }}
+            {...axisHandlers}
+            onPointerCancel={axisHandlers.onPointerUp}
+          />
+        )}
       </div>
     </div>
   );

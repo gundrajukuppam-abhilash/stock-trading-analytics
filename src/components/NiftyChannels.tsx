@@ -304,19 +304,18 @@ export default function NiftyChannels() {
       }))
     : [];
   const best = picked?.best ?? null;
-  // Buy / SL / Target lines, each labelled with the call's premium at that level.
-  const ce = (v: number | undefined) => (v === undefined ? "" : ` · CE ₹${v.toFixed(0)}`);
+  // Buy / SL / Target lines with short labels (premiums are in the call card).
   const tradeLines = (
     t: { entry: number; stop: number; target: number; plan: { premium: number; premiumStop: number; premiumTarget: number } | null },
     from: number,
     tag: string,
     buy: string,
   ) => [
-    { key: `${tag}t`, from, price: t.target, label: `Target ${fmt(t.target)}${ce(t.plan?.premiumTarget)}`, color: "var(--profit)", dash: true },
-    { key: `${tag}e`, from, price: t.entry, label: `${buy} ${fmt(t.entry)}${ce(t.plan?.premium)}`, color: "var(--accent)" },
-    { key: `${tag}s`, from, price: t.stop, label: `SL ${fmt(t.stop)}${ce(t.plan?.premiumStop)}`, color: "var(--loss)", dash: true },
+    { key: `${tag}t`, from, price: t.target, label: `T ${fmt(t.target)}`, color: "var(--profit)", dash: true },
+    { key: `${tag}e`, from, price: t.entry, label: `${buy} ${fmt(t.entry)}`, color: "var(--accent)" },
+    { key: `${tag}s`, from, price: t.stop, label: `SL ${fmt(t.stop)}`, color: "var(--loss)", dash: true },
   ];
-  const tomorrowLines = best ? tradeLines(best, nextX, "t", "Buy above") : [];
+  const tomorrowLines = best ? tradeLines(best, nextX, "t", "Buy") : [];
   // Live, while waiting: the next likely trade from the current price, drawn as "if triggered".
   const nextLive =
     !sessionDone && !open && !today?.blocked
@@ -325,7 +324,7 @@ export default function NiftyChannels() {
   const planLines = open
     ? tradeLines(open, open.entryIndex - start, "o", "Bought")
     : nextLive
-      ? tradeLines(nextLive, n - start + (formingBar ? 1 : 0), "w", "If hit: Buy")
+      ? tradeLines(nextLive, n - start + (formingBar ? 1 : 0), "w", "Buy")
       : [];
   const watch = items
     .flatMap((it) =>
@@ -516,9 +515,9 @@ export default function NiftyChannels() {
           </span>
           <span>
             <i style={{ background: "var(--grid)" }} />
-            Projected (if the channel holds)
+            Projected
           </span>
-          {frame.intraday && <span>▲ Call bought (MB = middle-line break up, BR = bottom rejection) · ✓ / ✗ exit</span>}
+          {frame.intraday && <span>▲ MB / BR buy · ✓ ✗ exit</span>}
           <span>
             Buy / SL / Target lines
             <Info label="About the Buy, SL and Target lines">
@@ -529,14 +528,7 @@ export default function NiftyChannels() {
             </Info>
           </span>
         </div>
-        <div className="muted small" style={{ marginTop: 6 }}>
-          Right-edge numbers are each line&apos;s value for the next candle.{" "}
-          {AUTO_KEYS.map((k) => `${AUTO[k].label}: ${AUTO[k].about}.`).join(" ")}
-          {!auto.rising && " No unbroken rising channel right now."}
-          {!auto.falling && " No unbroken falling channel right now."}
-          {!auto.intraday && (frame.intraday ? " No clean intraday channel yet today." : " No clean short channel right now.")}
-          {brokenDrawn > 0 && " A channel you drew starts before the data shown here begins, so it can't be shown — draw it again."}
-        </div>
+        {brokenDrawn > 0 && <div className="muted small" style={{ marginTop: 6 }}>A channel you drew starts before this data — draw it again.</div>}
       </div>
 
       <NextCandle bars={bars} items={items} frame={frame} />

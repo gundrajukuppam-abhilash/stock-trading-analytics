@@ -196,11 +196,10 @@ export default function CandleChart({
       }
     }
     const pad = (hi - lo) * 0.04 || hi * 0.01;
-    lo -= pad;
-    hi += pad;
+    [lo, hi] = zoom.applyY(lo - pad, hi + pad); // price (vertical) zoom
     return { lo, hi, y: (v: number) => M.top + ((hi - v) / (hi - lo)) * plotH };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bars, overlays, channels, lines, points, future, plotH, scaleFrom, scaleTo, zoom.zoomed]);
+  }, [bars, overlays, channels, lines, points, future, plotH, scaleFrom, scaleTo, zoom.zoomed, zoom.applyY]);
 
   const band = plotW / Math.max(1, ve - vs + 1);
   const x = (i: number) => M.left + (i - vs + 0.5) * band;
@@ -290,7 +289,7 @@ export default function CandleChart({
   return (
     <div ref={wrap} style={{ width: "100%" }}>
       {overlay && width < 560 && <div style={{ marginBottom: 6 }}>{overlay}</div>}
-      <ZoomFrame zoom={zoom} plotLeft={M.left} plotRight={right} controlsInline>
+      <ZoomFrame zoom={zoom} plotLeft={M.left} plotRight={right} plotTop={M.top} plotBottom={M.bottom} controlsInline vertical>
       <div style={{ position: "relative" }}>
       <svg width={width} height={height} role="img" aria-label={ariaLabel} onMouseMove={onMove} onMouseLeave={() => setHover(null)} onClick={onClick} style={{ display: "block", cursor: onPick ? "crosshair" : undefined }}>
         {yTicks.map((t) => (

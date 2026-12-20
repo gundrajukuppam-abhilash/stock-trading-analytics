@@ -138,23 +138,14 @@ export default function SignalsTab({ demo }: { demo: boolean }) {
 
   return (
     <div className="stack">
-      <div className="card" style={{ borderLeft: "4px solid var(--accent)" }}>
-        <strong>Price-action signals for NIFTY 50 and all 50 constituents.</strong>{" "}
-        <span className="muted">
-          Same rules as the Algo tab: weekly + daily bias, previous-day high/low (PDH/PDL), and a 15-minute breakout or inside-bar entry.
-          Signals are for analysis only — not investment advice, and no orders are placed.
-          {demo ? " Demo mode uses synthetic prices." : ""}
-        </span>
-      </div>
-
       <div className="card">
         <div className="filters" style={{ marginBottom: 10 }}>
           <label className="check">
             Entry
             <select value={mode} onChange={(e) => setMode(e.target.value as EntryMode)}>
-              <option value="both">PDH/PDL breakout + inside bar</option>
-              <option value="pdhl_breakout">PDH/PDL breakout</option>
-              <option value="inside_bar">Inside-bar breakout</option>
+              <option value="both">PDH/PDL + inside bar</option>
+              <option value="pdhl_breakout">PDH/PDL</option>
+              <option value="inside_bar">Inside bar</option>
             </select>
           </label>
           <label className="check">
@@ -176,7 +167,7 @@ export default function SignalsTab({ demo }: { demo: boolean }) {
           <span className="spacer" style={{ flex: 1 }} />
           {!demo && (
             <label className="check small">
-              <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} /> Auto-refresh every 15 min
+              <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} /> Auto 15m
             </label>
           )}
           <button className="btn btn-primary btn-sm" onClick={scan} disabled={!!progress}>
@@ -184,9 +175,10 @@ export default function SignalsTab({ demo }: { demo: boolean }) {
           </button>
         </div>
         <div className="muted small">
-          {scannedAt ? `Last scan ${fmtWhen(scannedAt.toISOString())} IST. ` : ""}
-          {results.size > 0 && (anyLive ? "Market open: setups apply to today's session." : "Market closed: setups and levels are for the next session.")}
-          {errors.size > 0 && ` ${errors.size} symbol(s) failed: ${[...errors.keys()].map(shortSymbol).join(", ")}.`}
+          {scannedAt ? `Scanned ${fmtWhen(scannedAt.toISOString())}` : ""}
+          {results.size > 0 && (anyLive ? " · live" : " · levels for next session")}
+          {demo ? " · demo prices" : ""}
+          {errors.size > 0 && ` · failed: ${[...errors.keys()].map(shortSymbol).join(", ")}`}
         </div>
         {progress && (
           <div className="progress" aria-label="Scan progress">
@@ -203,9 +195,9 @@ export default function SignalsTab({ demo }: { demo: boolean }) {
       <div className="tiles">
         <CountTile label="Long active" value={counts.long_active} tone="pos" onClick={() => setFilter("active")} />
         <CountTile label="Short active" value={counts.short_active} tone="neg" onClick={() => setFilter("active")} />
-        <CountTile label="Signals in latest session" value={counts.fresh} onClick={() => setFilter("fresh")} />
-        <CountTile label="Watch long (bullish bias)" value={counts.watch_long} tone="pos" onClick={() => setFilter("watch_long")} />
-        <CountTile label="Watch short (bearish bias)" value={counts.watch_short} tone="neg" onClick={() => setFilter("watch_short")} />
+        <CountTile label="New signals" value={counts.fresh} onClick={() => setFilter("fresh")} />
+        <CountTile label="Watch long" value={counts.watch_long} tone="pos" onClick={() => setFilter("watch_long")} />
+        <CountTile label="Watch short" value={counts.watch_short} tone="neg" onClick={() => setFilter("watch_short")} />
       </div>
 
       {selected && series.get(selected) && results.get(selected) && (
@@ -222,12 +214,12 @@ export default function SignalsTab({ demo }: { demo: boolean }) {
           <select value={filter} onChange={(e) => setFilter(e.target.value as Filter)}>
             <option value="all">All 50 stocks</option>
             <option value="active">Active trades</option>
-            <option value="fresh">Signals in latest session</option>
+            <option value="fresh">New signals</option>
             <option value="watch_long">Watch long</option>
             <option value="watch_short">Watch short</option>
           </select>
-          <input placeholder="Search symbol or name" value={query} onChange={(e) => setQuery(e.target.value)} style={{ flex: "1 1 160px" }} />
-          <span className="muted small">{rows.length} shown · tap a row for its chart</span>
+          <input placeholder="Search" value={query} onChange={(e) => setQuery(e.target.value)} style={{ flex: "1 1 160px" }} />
+          <span className="muted small">{rows.length}</span>
         </div>
         <div className="table-wrap">
           <table className="scan-table">
@@ -236,19 +228,18 @@ export default function SignalsTab({ demo }: { demo: boolean }) {
                 <th>Symbol</th>
                 <th className="num">LTP</th>
                 <th className="num">Chg</th>
-                <th>Bias W / D</th>
-                <th className="num">PDH</th>
-                <th className="num">PDL</th>
+                <th>W / D</th>
+                <th className="num hide-sm">PDH</th>
+                <th className="num hide-sm">PDL</th>
                 <th>Setup</th>
-                <th>Latest signal</th>
+                <th>Signal</th>
               </tr>
             </thead>
             <tbody>
               {rows.map(({ u, r }) => (
                 <tr key={u.symbol} onClick={() => r && setSelected(u.symbol)} className={selected === u.symbol ? "is-selected" : undefined} style={{ cursor: r ? "pointer" : undefined }}>
                   <td>
-                    <strong>{shortSymbol(u.symbol)}</strong>
-                    <div className="muted small ellipsis">{u.name}</div>
+                    <strong title={u.name}>{shortSymbol(u.symbol)}</strong>
                   </td>
                   {r ? (
                     <>
@@ -257,10 +248,10 @@ export default function SignalsTab({ demo }: { demo: boolean }) {
                         {r.changePct == null ? "—" : `${r.changePct >= 0 ? "+" : ""}${r.changePct.toFixed(2)}%`}
                       </td>
                       <td>
-                        <BiasPill b={r.context?.weeklyBias} /> <BiasPill b={r.context?.dailyBias} />
+                        <BiasPill b={r.context?.weeklyBias} short /> <BiasPill b={r.context?.dailyBias} short />
                       </td>
-                      <td className={`num ${r.position === "above_pdh" ? "pos" : ""}`}>{r.context ? fmtPx(r.context.pdh) : "—"}</td>
-                      <td className={`num ${r.position === "below_pdl" ? "neg" : ""}`}>{r.context ? fmtPx(r.context.pdl) : "—"}</td>
+                      <td className={`num hide-sm ${r.position === "above_pdh" ? "pos" : ""}`}>{r.context ? fmtPx(r.context.pdh) : "—"}</td>
+                      <td className={`num hide-sm ${r.position === "below_pdl" ? "neg" : ""}`}>{r.context ? fmtPx(r.context.pdl) : "—"}</td>
                       <td>
                         <SetupPill s={r.setup} />
                       </td>
@@ -302,7 +293,7 @@ function IndexCard({ item, r, onOpen, active }: { item: UniverseItem; r: ScanRes
       </div>
       <div className="index-meta">
         <span>
-          Bias <BiasPill b={r.context?.weeklyBias} label="Weekly" /> <BiasPill b={r.context?.dailyBias} label="Daily" />
+          <BiasPill b={r.context?.weeklyBias} label="W" /> <BiasPill b={r.context?.dailyBias} label="D" />
         </span>
         {r.context && (
           <span className="muted">
@@ -312,7 +303,6 @@ function IndexCard({ item, r, onOpen, active }: { item: UniverseItem; r: ScanRes
         )}
         <SetupPill s={r.setup} />
         <SignalCell t={r.latest} sessionDate={r.sessionDate} />
-        <span className="muted small">Tap for chart →</span>
       </div>
     </button>
   );
@@ -343,19 +333,19 @@ function Detail({ item, s, r, onClose }: { item: UniverseItem; s: ScanSeries; r:
           {r.changePct != null && <span className={r.changePct >= 0 ? "pos" : "neg"}>{`${r.changePct >= 0 ? "+" : ""}${r.changePct.toFixed(2)}%`}</span>}
         </span>
         <span>
-          <BiasPill b={r.context?.weeklyBias} label="Weekly" /> <BiasPill b={r.context?.dailyBias} label="Daily" />
+          <BiasPill b={r.context?.weeklyBias} label="W" /> <BiasPill b={r.context?.dailyBias} label="D" />
         </span>
         <SetupPill s={r.setup} />
         {r.context && (
           <span className="muted small">
-            {r.contextFor === "today" ? "Today" : "Next session"}: PDH {fmtPx(r.context.pdh)} · PDL {fmtPx(r.context.pdl)}
+            PDH {fmtPx(r.context.pdh)} · PDL {fmtPx(r.context.pdl)}
           </span>
         )}
       </div>
       <SignalChart symbol={item.symbol} daily={s.daily} m15={s.m15} trades={r.trades} selected={picked} />
-      <h3 style={{ margin: "14px 0 6px" }}>Signals in the last {new Set(s.m15.map((c) => c.time.slice(0, 10))).size} sessions</h3>
+      <h3 style={{ margin: "14px 0 6px" }}>Signals</h3>
       {trades.length === 0 ? (
-        <div className="muted small">No signals in this window — the bias filter kept the strategy out, or price never broke a level.</div>
+        <div className="muted small">None</div>
       ) : (
         <div className="table-wrap">
           <table>
@@ -363,7 +353,6 @@ function Detail({ item, s, r, onClose }: { item: UniverseItem; s: ScanSeries; r:
               <tr>
                 <th>When</th>
                 <th>Side</th>
-                <th>Signal</th>
                 <th className="num">Entry</th>
                 <th className="num">Stop</th>
                 <th className="num">Target</th>
@@ -375,7 +364,6 @@ function Detail({ item, s, r, onClose }: { item: UniverseItem; s: ScanSeries; r:
                 <tr key={`${t.entryTime}-${t.signal}`} onClick={() => setPicked(t)} className={picked === t ? "is-selected" : undefined} style={{ cursor: "pointer" }}>
                   <td>{fmtWhen(t.entryTime)}</td>
                   <td className={t.direction === "LONG" ? "pos" : "neg"}>{t.direction === "LONG" ? "▲ Buy" : "▼ Sell"}</td>
-                  <td className="small">{t.signal}</td>
                   <td className="num">{fmtPx(t.entryPrice)}</td>
                   <td className="num">{fmtPx(t.stop)}</td>
                   <td className="num">{fmtPx(t.target)}</td>
@@ -401,8 +389,8 @@ function CountTile({ label, value, tone, onClick }: { label: string; value: numb
   );
 }
 
-function BiasPill({ b, label }: { b?: Bias; label?: string }) {
-  const text = b === "bull" ? "Bull" : b === "bear" ? "Bear" : "Neutral";
+function BiasPill({ b, label, short }: { b?: Bias; label?: string; short?: boolean }) {
+  const text = short ? "" : b === "bull" ? "Bull" : b === "bear" ? "Bear" : "Neutral";
   return (
     <span className={`pill bias-${b ?? "neutral"}`}>
       {label ? `${label} ` : ""}
@@ -417,28 +405,27 @@ function SetupPill({ s }: { s: SetupState }) {
 
 function Outcome({ t }: { t: AlgoTrade }) {
   if (t.exitReason === "open") return <span className="pill setup-long_active">Open</span>;
-  const label = t.exitReason === "target" ? "Target hit" : t.exitReason === "stop" ? "Stopped" : "Squared off";
+  const label = t.exitReason === "target" ? "Target" : t.exitReason === "stop" ? "SL hit" : "Closed";
   const pts = t.exitPrice != null ? (t.direction === "LONG" ? t.exitPrice - t.entryPrice : t.entryPrice - t.exitPrice) : 0;
   return (
     <span className={pts >= 0 ? "pos" : "neg"}>
       {label} {pts >= 0 ? "+" : ""}
-      {pts.toFixed(2)} pts
+      {pts.toFixed(2)}
     </span>
   );
 }
 
 function SignalCell({ t, sessionDate }: { t: AlgoTrade | null; sessionDate: string }) {
-  if (!t) return <span className="muted small">None recently</span>;
+  if (!t) return <span className="muted small">—</span>;
   const fresh = t.date === sessionDate;
   return (
-    <span className="small">
-      <span className={t.direction === "LONG" ? "pos" : "neg"} style={{ fontWeight: 600 }}>
+    <span className="sig small" title={fmtWhen(t.entryTime)}>
+      <strong className={t.direction === "LONG" ? "pos" : "neg"}>
         {t.direction === "LONG" ? "▲ Buy" : "▼ Sell"} {fmtPx(t.entryPrice)}
-      </span>{" "}
-      <span className="muted">
-        SL {fmtPx(t.stop)} · T {fmtPx(t.target)} · {fmtWhen(t.entryTime)}
-      </span>{" "}
-      {fresh ? <Outcome t={t} /> : null}
+        {fresh ? <> · <Outcome t={t} /></> : null}
+      </strong>
+      <span className="neg">SL {fmtPx(t.stop)}</span>
+      <span className="pos">T {fmtPx(t.target)}</span>
     </span>
   );
 }

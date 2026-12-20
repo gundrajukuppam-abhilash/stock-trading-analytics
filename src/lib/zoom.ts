@@ -67,3 +67,39 @@ export function resizeRange(r: Range, oldN: number, newN: number): Range {
   const atRightEdge = r[1] >= oldN - 1 - 1e-6;
   return fit(atRightEdge ? r[0] + (newN - oldN) : r[0], span, newN);
 }
+
+/**
+ * Vertical (price) view as fractions of the auto-fitted price range: the chart shows
+ * [lo + a·(hi−lo), lo + b·(hi−lo)]. {0, 1} is the normal fitted view.
+ */
+export type YView = { a: number; b: number };
+export const Y_FULL: YView = { a: 0, b: 1 };
+const Y_MIN_SPAN = 0.05;
+const Y_MAX_SPAN = 4;
+
+export const isYZoomed = (v: YView) => Math.abs(v.a) > 1e-6 || Math.abs(v.b - 1) > 1e-6;
+
+/** Stretch (`factor` > 1) or squeeze the price scale, keeping the price at `anchor` (0 = bottom, 1 = top) in place. */
+export function yZoom(v: YView, factor: number, anchor = 0.5): YView {
+  const span = v.b - v.a;
+  const next = Math.max(Y_MIN_SPAN, Math.min(Y_MAX_SPAN, span / factor));
+  const p = v.a + anchor * span;
+  return { a: p - anchor * next, b: p - anchor * next + next };
+}
+
+/** Move the price view by `frac` of its height (positive shows higher prices). */
+export const yPan = (v: YView, frac: number): YView => ({ a: v.a + frac * (v.b - v.a), b: v.b + frac * (v.b - v.a) });
+
+/**
+ * Vertical pinch from `start`: finger gap `d0` → `d` (pixels), midpoint `m0` → `m` (0 = bottom, 1 = top).
+ * The price under the starting midpoint follows the fingers.
+ */
+export function yPinch(start: YView, d0: number, d: number, m0: number, m: number): YView {
+  const span0 = start.b - start.a;
+  const p = start.a + m0 * span0;
+  const next = Math.max(Y_MIN_SPAN, Math.min(Y_MAX_SPAN, span0 * (d0 / Math.max(1, d))));
+  return { a: p - m * next, b: p - m * next + next };
+}
+
+/** The visible price range for an auto-fitted [lo, hi]. */
+export const applyY = (v: YView, lo: number, hi: number): [number, number] => [lo + v.a * (hi - lo), lo + v.b * (hi - lo)];

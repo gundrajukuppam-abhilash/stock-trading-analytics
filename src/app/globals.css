@@ -210,3 +210,17 @@ tr.is-selected { background: color-mix(in srgb, var(--accent) 10%, transparent);
 .chart-tooltip .ohlc { font-variant-numeric: tabular-nums; }
 .zoom-surface :focus:not(:focus-visible) { outline: none; }
 .zoom-controls.is-inline { position: static; justify-content: flex-end; margin-bottom: 6px; }
+
+/* ---- call levels: label · price · premium, numbers lined up ---- */
+.levels { display: grid; gap: 1px; margin-top: 4px; }
+.levels-row { display: grid; grid-template-columns: 5.6em 5.5em auto; white-space: nowrap; gap: 8px; align-items: baseline; font-variant-numeric: tabular-nums; }
+.levels-row > strong:nth-child(2) { text-align: right; }
+.levels-row > span:first-child { color: var(--text-2); }
+.levels-row.neg > *:not(:first-child) { color: var(--loss); }
+.levels-row.pos > *:not(:first-child) { color: var(--profit); }
+/* Signal cell: entry / SL / target stacked, numbers lined up */
+.sig { display: grid; gap: 1px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Price-axis strip: drag up/down to zoom prices. */
+.zoom-surface { position: relative; }
+.zoom-yaxis { position: absolute; left: 0; cursor: ns-resize; touch-action: none; z-index: 1; }
+.zoom-yaxis:hover { background: color-mix(in srgb, var(--accent) 6%, transparent); }
