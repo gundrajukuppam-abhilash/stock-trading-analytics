@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fullRange, isZoomed, panRange, pinchRange, sliceBounds, zoomRange } from "./zoom";
+import { fullRange, isZoomed, panRange, pinchRange, resizeRange, sliceBounds, zoomRange } from "./zoom";
 
 describe("zoom math", () => {
   const n = 101; // indices 0..100
@@ -38,5 +38,12 @@ describe("zoom math", () => {
     expect(zoomRange(fullRange(3), 3, 4)).toEqual([0, 2]);
     expect(sliceBounds(fullRange(0), 0)).toEqual([0, 0]);
     expect(sliceBounds([2.4, 7.6], n)).toEqual([2, 9]);
+  });
+
+  it("keeps the window when a live series gains candles", () => {
+    expect(resizeRange([0, 100], 101, 103)).toEqual([0, 102]); // full stays full
+    expect(resizeRange([80, 100], 101, 103)).toEqual([82, 102]); // right edge follows
+    expect(resizeRange([10, 30], 101, 103)).toEqual([10, 30]); // elsewhere stays
+    expect(resizeRange([10, 30], 101, 20)).toEqual([0, 19]); // shrinks to fit
   });
 });

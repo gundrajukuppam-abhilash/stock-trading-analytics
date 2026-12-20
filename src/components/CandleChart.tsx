@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { OhlcBar } from "@/lib/nifty-ta";
+import { ZoomFrame, useZoom } from "./zoom";
 
 export interface Overlay {
   label: string;
@@ -147,20 +148,48 @@ export default function CandleChart({
   const plotW = width - M.left - right;
   const plotH = height - M.top - M.bottom;
 
+  // Zoom/pan window over candle slots (bars + projected slots). Resets when the data set changes.
+  const n = bars.length;
+  const zoom = useZoom(n + future, { resetKey: `${ariaLabel}|${bars[0]?.key ?? ""}` });
+  const [vs, ve] = zoom.range;
+  const firstVis = Math.max(0, Math.floor(vs));
+  const lastVis = Math.ceil(ve);
+  const inView = (i: number) => i >= firstVis && i <= lastVis;
+  // Candles whose centre is on screen. These set the price scale; a candle half off the edge doesn't.
+  const scaleFrom = Math.max(0, Math.ceil(vs - 0.5));
+  const scaleTo = Math.floor(ve + 0.5);
+
   const scale = useMemo(() => {
     let lo = Infinity;
     let hi = -Infinity;
-    for (const b of bars) {
-      lo = Math.min(lo, b.low);
-      hi = Math.max(hi, b.high);
+    // Fit the price axis to what's on screen, so zooming in also zooms the price scale.
+    for (let i = scaleFrom; i <= Math.min(scaleTo, bars.length - 1); i++) {
+      lo = Math.min(lo, bars[i].low);
+      hi = Math.max(hi, bars[i].high);
     }
-    for (const o of overlays) for (const v of o.values) if (v !== null) (lo = Math.min(lo, v)), (hi = Math.max(hi, v));
-    for (const l of [...lines, ...points]) (lo = Math.min(lo, l.price)), (hi = Math.max(hi, l.price));
+    if (!Number.isFinite(lo)) {
+      // Only projected slots in view: fall back to the last candle.
+      const b = bars[bars.length - 1];
+      if (b) (lo = b.low), (hi = b.high);
+    }
+    // Moving averages: all of them in the full view; zoomed in, a far-away one may widen the scale
+    // by at most 60% of the candles' range (like channels below), so the candles stay readable.
+    const barLo = lo;
+    const barHi = hi;
+    const reach = zoom.zoomed ? (barHi - barLo) * 0.6 : Infinity;
+    for (const o of overlays)
+      for (let i = scaleFrom; i <= Math.min(scaleTo, o.values.length - 1); i++) {
+        const v = o.values[i];
+        if (v !== null) (lo = Math.max(Math.min(lo, v), barLo - reach)), (hi = Math.min(Math.max(hi, v), barHi + reach));
+      }
+    for (const l of lines) if (l.from <= scaleTo) (lo = Math.min(lo, l.price)), (hi = Math.max(hi, l.price));
+    for (const p of points) if (p.i >= scaleFrom && p.i <= scaleTo) (lo = Math.min(lo, p.price)), (hi = Math.max(hi, p.price));
     // Show channels, but never let a far-away (broken) one squash the candles.
     const span = hi - lo;
-    const end = bars.length - 1 + future;
+    const end = Math.min(bars.length - 1 + future, scaleTo);
     for (const c of channels) {
-      for (const x of [Math.max(0, c.i0), end]) {
+      if (c.i0 > end) continue;
+      for (const x of [Math.max(scaleFrom, c.i0), end]) {
         const d = c.m * (x - c.at);
         lo = Math.max(Math.min(lo, c.low + d), lo - span * 0.6);
         hi = Math.min(Math.max(hi, c.up + d), hi + span * 0.6);
@@ -170,26 +199,40 @@ export default function CandleChart({
     lo -= pad;
     hi += pad;
     return { lo, hi, y: (v: number) => M.top + ((hi - v) / (hi - lo)) * plotH };
-  }, [bars, overlays, channels, lines, points, future, plotH]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bars, overlays, channels, lines, points, future, plotH, scaleFrom, scaleTo, zoom.zoomed]);
 
-  const n = bars.length;
-  const band = plotW / Math.max(1, n + future);
-  const x = (i: number) => M.left + (i + 0.5) * band;
+  const band = plotW / Math.max(1, ve - vs + 1);
+  const x = (i: number) => M.left + (i - vs + 0.5) * band;
   const bodyW = Math.max(1, Math.min(14, band * 0.65));
   const { y, lo, hi } = scale;
   const yTicks = niceTicks(lo, hi);
-  const xTickEvery = Math.max(1, Math.ceil(n / Math.max(2, Math.floor(plotW / 90))));
+  const xTickEvery = Math.max(1, Math.ceil((ve - vs + 1) / Math.max(2, Math.floor(plotW / 90))));
+  // The caller's tick rule (e.g. one label per day) can leave a zoomed-in view with almost no labels:
+  // then label evenly spaced candles with the tooltip title (which includes the time).
+  let tickRule = (i: number) => (tickAt ? tickAt(i) : i % xTickEvery === 0);
+  let tickText = dateLabel;
+  if (tickAt) {
+    let shown = 0;
+    for (let i = firstVis; i <= Math.min(lastVis, n - 1); i++) if (tickAt(i)) shown++;
+    if (shown < 2) {
+      const every = Math.max(1, Math.ceil((ve - vs + 1) / Math.max(2, Math.floor(plotW / 110))));
+      tickRule = (i) => i % every === 0;
+      tickText = tipLabel ?? dateLabel;
+    }
+  }
+  const slotAt = (clientX: number, rect: DOMRect) => Math.floor((clientX - rect.left - M.left) / band + vs);
 
   const onMove = (e: React.MouseEvent<SVGSVGElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
-    const i = Math.floor((e.clientX - rect.left - M.left) / band);
-    setHover(i >= 0 && i < n ? i : null);
+    const i = slotAt(e.clientX, rect);
+    setHover(i >= 0 && i < n && inView(i) ? i : null);
   };
 
   const onClick = (e: React.MouseEvent<SVGSVGElement>) => {
     if (!onPick) return;
     const rect = e.currentTarget.getBoundingClientRect();
-    const i = Math.min(n - 1, Math.max(0, Math.floor((e.clientX - rect.left - M.left) / band)));
+    const i = Math.min(n - 1, Math.max(0, slotAt(e.clientX, rect)));
     const py = e.clientY - rect.top;
     if (py < M.top || py > M.top + plotH) return;
     onPick(i, hi - ((py - M.top) / plotH) * (hi - lo));
@@ -247,6 +290,7 @@ export default function CandleChart({
   return (
     <div ref={wrap} style={{ width: "100%" }}>
       {overlay && width < 560 && <div style={{ marginBottom: 6 }}>{overlay}</div>}
+      <ZoomFrame zoom={zoom} plotLeft={M.left} plotRight={right} controlsInline>
       <div style={{ position: "relative" }}>
       <svg width={width} height={height} role="img" aria-label={ariaLabel} onMouseMove={onMove} onMouseLeave={() => setHover(null)} onClick={onClick} style={{ display: "block", cursor: onPick ? "crosshair" : undefined }}>
         {yTicks.map((t) => (
@@ -262,6 +306,7 @@ export default function CandleChart({
             <rect x={M.left} y={M.top} width={plotW} height={plotH} />
           </clipPath>
         </defs>
+        <g clipPath={`url(#${clipId})`}>
         {future > 0 && (
           <g>
             <rect x={x(n) - band / 2} y={M.top} width={future * band} height={plotH} fill="var(--grid)" fillOpacity={0.35} />
@@ -270,10 +315,11 @@ export default function CandleChart({
             </text>
           </g>
         )}
+        </g>
         {bars.map((b, i) =>
-          (tickAt ? tickAt(i) : i % xTickEvery === 0) ? (
+          inView(i) && x(i) >= M.left && x(i) <= M.left + plotW && tickRule(i) ? (
             <text key={b.key} x={x(i)} y={height - 8} textAnchor="middle" fontSize={11} fill="var(--text-2)">
-              {dateLabel(b)}
+              {tickText(b)}
             </text>
           ) : null,
         )}
@@ -301,11 +347,13 @@ export default function CandleChart({
           })}
         </g>
 
+        <g clipPath={`url(#${clipId})`}>
         {lines.map((l) => (
           <line key={l.key} x1={x(Math.max(0, l.from))} x2={x(lastX)} y1={y(l.price)} y2={y(l.price)} stroke={l.color} strokeWidth={1.5} strokeDasharray={l.dash ? "6 4" : undefined} />
         ))}
 
         {bars.map((b, i) => {
+          if (!inView(i)) return null;
           const up = b.close >= b.open;
           const color = up ? "var(--profit)" : "var(--loss)";
           const faded = forming && i === n - 1;
@@ -327,10 +375,11 @@ export default function CandleChart({
           });
           return <path key={o.label} d={d} fill="none" stroke={o.color} strokeWidth={2} strokeLinejoin="round" />;
         })}
+        </g>
         {lineLabels.map((l) => (
           <text
             key={`ll${l.key}`}
-            x={x(lastX) - 2}
+            x={Math.min(x(lastX), M.left + plotW) - 2}
             y={l.y}
             textAnchor="end"
             fontSize={11}
@@ -352,6 +401,7 @@ export default function CandleChart({
             </text>
           ))}
 
+        <g clipPath={`url(#${clipId})`}>
         {markers.map((m) => (
           <g key={`${m.kind}${m.index}`}>
             <circle cx={x(m.index)} cy={y(m.price) + (m.kind === "high" ? -9 : 9)} r={8} fill="var(--surface)" stroke="var(--text)" strokeWidth={1.5} />
@@ -403,6 +453,7 @@ export default function CandleChart({
           <circle key={k} cx={x(d.i)} cy={y(d.price)} r={5} fill="var(--series-2)" stroke="var(--surface)" strokeWidth={1.5} />
         ))}
         {hover !== null && <line x1={x(hover)} x2={x(hover)} y1={M.top} y2={M.top + plotH} stroke="var(--text-2)" strokeDasharray="3 3" />}
+        </g>
         <rect x={M.left} y={M.top} width={plotW} height={plotH} fill="transparent" />
       </svg>
 
@@ -443,6 +494,7 @@ export default function CandleChart({
         </div>
       )}
       </div>
+      </ZoomFrame>
     </div>
   );
 }

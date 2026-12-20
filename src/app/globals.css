@@ -184,6 +184,7 @@ fieldset:disabled { opacity: 0.6; }
 .zoom-btn:hover:not(:disabled) { background: var(--surface-2); }
 .zoom-btn:disabled { opacity: 0.4; cursor: default; }
 .zoom-reset { font-size: 12px; }
+.zoom-btn { touch-action: manipulation; }
 /* Let the browser scroll the page vertically; we handle pinch and horizontal pan. */
 .zoom-surface { touch-action: pan-y; user-select: none; -webkit-user-select: none; }
 .zoom-surface.is-zoomed { cursor: grab; }
@@ -208,3 +209,4 @@ tr.is-selected { background: color-mix(in srgb, var(--accent) 10%, transparent);
 .scan-table td { vertical-align: top; }
 .chart-tooltip .ohlc { font-variant-numeric: tabular-nums; }
 .zoom-surface :focus:not(:focus-visible) { outline: none; }
+.zoom-controls.is-inline { position: static; justify-content: flex-end; margin-bottom: 6px; }

@@ -1,7 +1,7 @@
 "use client";
 
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { type Range, fullRange, isZoomed, panRange, pinchRange, sliceBounds, zoomRange } from "@/lib/zoom";
+import { type Range, fullRange, isZoomed, panRange, pinchRange, resizeRange, sliceBounds, zoomRange } from "@/lib/zoom";
 
 export type Zoom = {
   n: number;
@@ -15,17 +15,18 @@ export type Zoom = {
 };
 
 /**
- * Zoom state over a series of `n` points. Resets to `initial` (default: everything)
- * when `n` or `resetKey` changes.
+ * Zoom state over a series of `n` points. Resets to `initial` (default: everything) when
+ * `resetKey` changes (a different symbol or timeframe). When only `n` changes (a live chart
+ * gains a candle) the window is kept, following the right edge if it was there.
  */
 export function useZoom(n: number, opts: { resetKey?: string; initial?: (n: number) => Range } = {}): Zoom {
   const start = () => (opts.initial ? opts.initial(n) : fullRange(n));
-  const key = `${n}|${opts.resetKey ?? ""}`;
+  const key = opts.resetKey ?? "";
   const [range, setRange] = useState<Range>(start);
-  const [lastKey, setLastKey] = useState(key);
-  if (lastKey !== key) {
-    setLastKey(key);
-    setRange(start());
+  const [last, setLast] = useState({ key, n });
+  if (last.key !== key || last.n !== n) {
+    setLast({ key, n });
+    setRange(last.key !== key || last.n === 0 ? start() : resizeRange(range, last.n, n));
   }
   const zoomBy = useCallback((f: number, a = 0.5) => setRange((r) => zoomRange(r, n, f, a)), [n]);
   const reset = useCallback(() => setRange(fullRange(n)), [n]); // "Reset" always shows everything
@@ -49,12 +50,15 @@ export function ZoomFrame({
   plotLeft = 64,
   plotRight = 8,
   controls = true,
+  controlsInline = false,
 }: {
   zoom: Zoom;
   children: ReactNode;
   plotLeft?: number;
   plotRight?: number;
   controls?: boolean;
+  /** Put the buttons in a row above the chart instead of over its top-right corner. */
+  controlsInline?: boolean;
 }) {
   const el = useRef<HTMLDivElement>(null);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
@@ -63,9 +67,26 @@ export function ZoomFrame({
     | { kind: "pinch"; d0: number; m0: number; range: Range }
     | null
   >(null);
-  const lastTap = useRef(0);
+  const lastTap = useRef({ t: 0, x: 0, y: 0 });
+  /** Set when a gesture moved the view, so the click that ends it isn't treated as a tap on the chart. */
+  const moved = useRef(false);
   const zoomRef = useRef(zoom);
   zoomRef.current = zoom;
+  // Touch: act on finger-up. Browsers may hold back or drop the click for a tap that quickly
+  // follows a pinch/pan; mouse and keyboard still use the normal click.
+  const skipClick = useRef(false);
+  const press = (fn: () => void) => ({
+    onPointerUp: (e: React.PointerEvent) => {
+      if (e.pointerType === "mouse") return;
+      skipClick.current = true;
+      setTimeout(() => (skipClick.current = false), 600);
+      fn();
+    },
+    onClick: () => {
+      if (skipClick.current) skipClick.current = false;
+      else fn();
+    },
+  });
 
   const frac = (clientX: number) => {
     const rect = el.current!.getBoundingClientRect();
@@ -88,10 +109,13 @@ export function ZoomFrame({
   const onPointerDown = (e: React.PointerEvent) => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.current.size === 1) moved.current = false;
     if (pointers.current.size === 1 && e.pointerType !== "mouse") {
       const now = Date.now();
-      if (now - lastTap.current < 300) zoomRef.current.reset();
-      lastTap.current = now;
+      const p = lastTap.current;
+      // Double-tap (same spot) resets; two quick taps in different places are left alone (e.g. drawing).
+      if (now - p.t < 300 && Math.hypot(e.clientX - p.x, e.clientY - p.y) < 30) zoomRef.current.reset();
+      lastTap.current = { t: now, x: e.clientX, y: e.clientY };
     }
     begin();
   };
@@ -105,10 +129,13 @@ export function ZoomFrame({
     if (g.kind === "pinch") {
       const [a, b] = [...pointers.current.values()];
       const d = Math.hypot(a.x - b.x, a.y - b.y);
+      moved.current = true;
       z.setRange(pinchRange(g.range, z.n, g.d0, d, g.m0, frac((a.x + b.x) / 2)));
     } else if (isZoomed(g.range, z.n)) {
       const dx = e.clientX - g.x0;
-      if (Math.abs(dx) > 2) el.current?.setPointerCapture?.(e.pointerId);
+      if (Math.abs(dx) < 4 && !moved.current) return;
+      moved.current = true;
+      el.current?.setPointerCapture?.(e.pointerId);
       z.setRange(panRange(g.range, z.n, -dx / plotWidth()));
     }
   };
@@ -136,15 +163,15 @@ export function ZoomFrame({
   return (
     <div className="zoom-frame">
       {controls && zoom.n > 5 && (
-        <div className="zoom-controls" role="group" aria-label="Chart zoom">
-          <button type="button" className="zoom-btn" onClick={() => zoom.zoomBy(1 / 1.5)} disabled={!zoom.zoomed} aria-label="Zoom out">
+        <div className={`zoom-controls${controlsInline ? " is-inline" : ""}`} role="group" aria-label="Chart zoom">
+          <button type="button" className="zoom-btn" {...press(() => zoomRef.current.zoomBy(1 / 1.5))} disabled={!zoom.zoomed} aria-label="Zoom out">
             −
           </button>
-          <button type="button" className="zoom-btn" onClick={() => zoom.zoomBy(1.5)} aria-label="Zoom in">
+          <button type="button" className="zoom-btn" {...press(() => zoomRef.current.zoomBy(1.5))} aria-label="Zoom in">
             +
           </button>
           {zoom.zoomed && (
-            <button type="button" className="zoom-btn zoom-reset" onClick={zoom.reset}>
+            <button type="button" className="zoom-btn zoom-reset" {...press(() => zoomRef.current.reset())}>
               Reset
             </button>
           )}
@@ -158,6 +185,13 @@ export function ZoomFrame({
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
         onDoubleClick={zoom.reset}
+        onClickCapture={(e) => {
+          if (moved.current) {
+            e.stopPropagation();
+            e.preventDefault();
+            moved.current = false;
+          }
+        }}
       >
         {children}
       </div>

@@ -56,3 +56,14 @@ export const sliceBounds = (r: Range, n: number): [number, number] => [
   Math.max(0, Math.floor(r[0])),
   Math.min(n, Math.ceil(r[1]) + 1),
 ];
+
+/**
+ * Keep a zoom window when the series grows or shrinks (e.g. a live chart gains a candle):
+ * a full view stays full, a window on the right edge follows the new data, any other window stays put.
+ */
+export function resizeRange(r: Range, oldN: number, newN: number): Range {
+  if (!isZoomed(r, oldN)) return fullRange(newN);
+  const span = r[1] - r[0];
+  const atRightEdge = r[1] >= oldN - 1 - 1e-6;
+  return fit(atRightEdge ? r[0] + (newN - oldN) : r[0], span, newN);
+}
