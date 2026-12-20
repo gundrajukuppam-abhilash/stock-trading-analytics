@@ -48,6 +48,16 @@ export interface PriceLine {
   dash?: boolean;
 }
 
+/** A labelled point, e.g. a possible opening price in the projected area. */
+export interface PointMark {
+  key: string;
+  i: number;
+  price: number;
+  label: string;
+  color: string;
+  strong?: boolean;
+}
+
 export interface Marker {
   index: number;
   price: number;
@@ -81,6 +91,7 @@ export default function CandleChart({
   draft = [],
   trades = [],
   lines = [],
+  points = [],
   forming = false,
   overlay,
   height = 380,
@@ -104,6 +115,7 @@ export default function CandleChart({
   draft?: { i: number; price: number }[];
   trades?: TradeMark[];
   lines?: PriceLine[];
+  points?: PointMark[];
   /** The last bar is still forming: draw it faded. */
   forming?: boolean;
   /** Drawn over the top-left of the plot. */
@@ -136,7 +148,7 @@ export default function CandleChart({
       hi = Math.max(hi, b.high);
     }
     for (const o of overlays) for (const v of o.values) if (v !== null) (lo = Math.min(lo, v)), (hi = Math.max(hi, v));
-    for (const l of lines) (lo = Math.min(lo, l.price)), (hi = Math.max(hi, l.price));
+    for (const l of [...lines, ...points]) (lo = Math.min(lo, l.price)), (hi = Math.max(hi, l.price));
     // Show channels, but never let a far-away (broken) one squash the candles.
     const span = hi - lo;
     const end = bars.length - 1 + future;
@@ -151,7 +163,7 @@ export default function CandleChart({
     lo -= pad;
     hi += pad;
     return { lo, hi, y: (v: number) => M.top + ((hi - v) / (hi - lo)) * plotH };
-  }, [bars, overlays, channels, lines, future, plotH]);
+  }, [bars, overlays, channels, lines, points, future, plotH]);
 
   const n = bars.length;
   const band = plotW / Math.max(1, n + future);
@@ -329,6 +341,15 @@ export default function CandleChart({
             </g>
           );
         })}
+
+        {points.map((p) => (
+          <g key={p.key} opacity={p.strong ? 1 : 0.55}>
+            <rect x={x(p.i) - 5} y={y(p.price) - 5} width={10} height={10} transform={`rotate(45 ${x(p.i)} ${y(p.price)})`} fill={p.color} stroke="var(--surface)" strokeWidth={1} />
+            <text x={x(p.i) + 10} y={y(p.price)} dy="0.32em" fontSize={10} fontWeight={p.strong ? 700 : 500} fill={p.color}>
+              {p.label}
+            </text>
+          </g>
+        ))}
 
         {draft.length >= 2 && (
           <line x1={x(draft[0].i)} y1={y(draft[0].price)} x2={x(draft[1].i)} y2={y(draft[1].price)} stroke="var(--series-2)" strokeWidth={2} strokeDasharray="5 3" />

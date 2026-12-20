@@ -25,7 +25,8 @@ import {
 } from "@/lib/nifty-channels";
 import { type ChannelSource, LONG_SETUPS, playSessions } from "@/lib/nifty-plan";
 import { planCall } from "@/lib/nifty-options";
-import { PlanPanel, TradeSettingsBar, useTraderSettings } from "./CallPlanCard";
+import { type GapKind, gapStats, tomorrowPlan } from "@/lib/nifty-scenarios";
+import { PlanPanel, ScenarioPanel, TradeSettingsBar, useTraderSettings } from "./CallPlanCard";
 import CandleChart, { type ChannelDraw } from "./CandleChart";
 
 type AutoKey = "rising" | "falling" | "intraday";
@@ -86,6 +87,7 @@ export default function NiftyChannels() {
   const [typing, setTyping] = useState(false);
   const [trader, setTrader] = useTraderSettings();
   const [panel, setPanel] = useState(true);
+  const [gapPick, setGapPick] = useState<GapKind>("flat");
 
   useEffect(() => {
     if (window.matchMedia("(max-width: 600px)").matches) setSessions(5);
@@ -183,6 +185,7 @@ export default function NiftyChannels() {
   const days = [...new Set(bars.map((b) => b.day))];
   const firstDay = days[Math.max(0, days.length - sessions)];
   const start = bars.findIndex((b) => b.day === firstDay);
+  const sessionDone = last.time === "15:15";
   const formingBar = raw && raw.length > n && raw[raw.length - 1].day === last.day ? raw[raw.length - 1] : null;
   const visible = formingBar ? [...bars.slice(start), formingBar] : bars.slice(start);
   const ltp = formingBar?.close ?? last.close;
@@ -202,6 +205,29 @@ export default function NiftyChannels() {
       })),
   );
   const open = today?.open ?? null;
+  // After the close: tomorrow's plan for a gap-up, flat or gap-down open, drawn in the projected area.
+  const stats = sessionDone ? gapStats(bars) : null;
+  const tomorrow = stats ? tomorrowPlan(bars, items.map(({ key, label, ch }) => ({ key, label, ch })), stats, trader, vix, records) : null;
+  const picked = tomorrow?.scenarios.find((x) => x.kind === gapPick) ?? null;
+  const nextX = n - start;
+  const gapPoints = tomorrow
+    ? tomorrow.scenarios.map((x) => ({
+        key: x.kind,
+        i: nextX,
+        price: x.open,
+        label: `${x.kind === "up" ? "▲ Gap up" : x.kind === "down" ? "▼ Gap down" : "◆ Flat"} ${fmt(x.open)}`,
+        color: x.kind === "up" ? "var(--profit)" : x.kind === "down" ? "var(--loss)" : "var(--text-2)",
+        strong: x.kind === gapPick,
+      }))
+    : [];
+  const best = picked?.best ?? null;
+  const tomorrowLines = best
+    ? [
+        { key: "tt", from: nextX, price: best.target, label: `T ${fmt(best.target)}`, color: "var(--profit)", dash: true },
+        { key: "te", from: nextX, price: best.entry, label: `Buy ${fmt(best.entry)}`, color: "var(--accent)" },
+        { key: "ts", from: nextX, price: best.stop, label: `SL ${fmt(best.stop)}`, color: "var(--loss)", dash: true },
+      ]
+    : [];
   const planLines = open
     ? [
         { key: "t", from: open.entryIndex - start, price: open.target, label: `T ${fmt(open.target)}`, color: "var(--profit)", dash: true },
@@ -220,7 +246,6 @@ export default function NiftyChannels() {
   const preview = previewPlan
     ? `If one triggers: ${Math.min(trader.maxLots, Math.floor(trader.capital / (previewPlan.premium * trader.lotSize)))} × ${previewPlan.strike} CE (${fmtDate(previewPlan.expiry).replace(/ \d{2,4}$/, "")}) at ≈ ₹${previewPlan.premium.toFixed(0)}`
     : null;
-  const sessionDone = last.time === "15:15";
   // Project to the end of the current session, or through the whole next one once today is over.
   const future = Math.max(1, (sessionDone ? PER_DAY : (15 * 60 + 15 - (Number(last.time.slice(0, 2)) * 60 + Number(last.time.slice(3)))) / 15) - (formingBar ? 1 : 0));
   const shown = items.filter((it) => (it.auto ? show[it.key] : show.drawn));
@@ -317,14 +342,25 @@ export default function NiftyChannels() {
           onPick={taps ? pick : undefined}
           draft={(taps ?? []).filter((t) => t.i >= start).map((t) => ({ i: t.i - start, price: t.price }))}
           trades={marks}
-          lines={planLines}
+          lines={sessionDone ? tomorrowLines : planLines}
+          points={gapPoints}
           forming={!!formingBar}
           overlay={
-            panel ? (
+            panel && tomorrow && stats ? (
+              <ScenarioPanel
+                day={tomorrow.day}
+                scenarios={tomorrow.scenarios}
+                stats={stats}
+                pick={gapPick}
+                onPick={setGapPick}
+                lastDay={today ? { label: fmtDate(today.day).replace(/ \d{2,4}$/, ""), trades: today.trades.length, net: today.trades.reduce((a, t) => a + (t.rupees ?? 0), 0) } : null}
+                onHide={() => setPanel(false)}
+              />
+            ) : panel ? (
               <PlanPanel today={sessionDone && today ? { ...today, open: null, blocked: null } : today} dayLabel={sessionDone ? fmtDate(last.day).replace(/ \d{2,4}$/, "") : "Today"} nextSession={sessionDone} ltp={ltp} forming={formingBar?.time ?? null} labelOf={labelOf} watch={watch} preview={preview} onHide={() => setPanel(false)} />
             ) : (
               <button className="btn btn-sm" onClick={() => setPanel(true)}>
-                {open ? "▲ In a trade — show" : "Show trade plan"}
+                {open ? "▲ In a trade — show" : sessionDone ? "Show tomorrow's plan" : "Show trade plan"}
               </button>
             )
           }
