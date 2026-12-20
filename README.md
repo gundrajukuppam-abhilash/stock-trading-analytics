@@ -15,6 +15,7 @@ book, P&L, charges and habits.
 | **P&L analysis** | Every fill matched FIFO into round trips → net P&L after estimated charges, win rate, profit factor, expectancy, equity curve, drawdown, streaks, P&L by month / weekday / symbol / instrument / holding period / intraday vs positional / long vs short, and an indicative tax-head split. |
 | **Insights** | Plain-language callouts: break-even win rate vs actual, holding losers longer than winners, charges eating profits, overtrading on busy days, loss concentration in a few symbols, best/worst weekday. |
 | **Trade log** | Every round trip with entry/exit, holding time, gross, charges and net. CSV export. |
+| **Signals** | Scans the NIFTY 50 index and all 50 constituents with the same price-action rules as the algo tab: weekly/daily bias, PDH/PDL, and the latest 15-minute breakout / inside-bar signal with entry, stop and target. Tap any stock for a zoomable candlestick chart with buy/sell markers. Re-scans every 15 minutes while the market is open. |
 | **Algo trading** | Multi-timeframe price-action strategy (weekly bias → daily PDH/PDL → 15-minute entry) with a **backtest** on Kite historical data and **paper trading** on live prices. Simulation only — never places orders. |
 | **Nifty analysis** (no login) | Public page at `/nifty`, also a dashboard tab, in four sections. **Moves & σ:** daily, weekly and monthly standard deviation, a histogram against the bell curve, expected ranges, σ by year and the biggest moves. **Price action:** daily, weekly and monthly candlestick charts with 20/50/200 moving averages, swing highs and lows, trend structure, support and resistance, and the latest candle patterns. **Channels · stocks:** for the Nifty 50 index or any of its 50 stocks, on 5-min, 15-min, 1-hour, daily or weekly candles: rule-drawn rising and falling channels (10-candle swings, the line with the most touches), a short channel (2-candle swings; intraday from yesterday's open) and channels you draw yourself, with each line's value ahead, the rejection and middle-line setups, what the next close must do, a walk-forward test of every setup, and a long-call plan drawn on the chart: live Buy / SL / Target with premiums, the next likely trade while waiting, and after the close tomorrow's trade for a gap-up, flat or gap-down open. The rules are as written for Nifty 15-min; elsewhere every point distance is scaled by that chart's typical candle size. Stock calls need your lot size (Edit limits); daily and weekly charts show price levels only. ⓘ buttons explain each part. **Pattern outlook:** the 20 most similar past 20-day paths and what followed, the range they imply, odds after 41 setups (30 pure price action — swing structure, breakouts, support and resistance, inside bars, weekly structure, candles — plus 11 moving-average and RSI setups) compared with normal, and a walk-forward track record of the method. |
 
@@ -49,6 +50,13 @@ using only data available at each date. On Nifty 2007–2026 it got the directio
 simply saying "higher", and the correlation between its calls and what happened is about 0. The page shows those numbers
 above the outlook. Setup odds (trend, RSI, streaks, 52-week range, big days and candle patterns) are compared with the normal
 odds by a two-standard-error test on independent episodes. None of the 41 setups currently passes, including the 14 swing-structure, breakout, support/resistance, inside-bar and weekly ones.
+
+### Signals scanner
+
+- Universe: `src/lib/nifty50.ts` (index + constituents from niftyindices.com). NSE rebalances the NIFTY 50 in March and September; update the list then.
+- `/api/kite/scan` loads ~200 days of daily and ~10 sessions of 15-minute candles for up to 8 symbols per call, with one LTP call per batch and historical requests spaced to stay under Kite's ~3/second limit. A full scan of 51 symbols takes about 40 seconds.
+- `src/lib/signals.ts` runs the strategy simulator on that data. While the market is open, setups and levels refer to today; after the close, to the next session.
+- All charts zoom: pinch / spread with two fingers on phones, drag sideways to pan, Ctrl/⌘ + scroll or trackpad pinch on desktop, +/− buttons, double-tap or Reset to see everything.
 
 ### Why there's a tradebook upload
 

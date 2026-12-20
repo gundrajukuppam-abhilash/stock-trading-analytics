@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { KiteError, kite } from "@/lib/kite";
+import { KiteError, kite, parseKiteCandles } from "@/lib/kite";
 import type { Candle } from "@/lib/candles";
 import { SESSION_COOKIE, getSession } from "@/lib/session";
 
@@ -22,8 +22,8 @@ export async function GET(req: NextRequest) {
   const from = q.get("from") ?? "";
   const to = q.get("to") ?? "";
 
-  if (!/^(NSE|BSE|NFO|BFO|MCX|CDS):[A-Z0-9&\-_.]{1,40}$/.test(symbol)) {
-    return NextResponse.json({ error: "Symbol must look like NSE:INFY" }, { status: 400 });
+  if (!/^(NSE|BSE|NFO|BFO|MCX|CDS):[A-Z0-9&\-_. ]{1,40}$/.test(symbol)) {
+    return NextResponse.json({ error: "Symbol must look like NSE:INFY or NSE:NIFTY 50" }, { status: 400 });
   }
   if (!(interval in CHUNK_DAYS)) return NextResponse.json({ error: "Unsupported interval" }, { status: 400 });
   if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from > to) {
@@ -52,10 +52,7 @@ export async function GET(req: NextRequest) {
         `${start.toISOString().slice(0, 10)} 00:00:00`,
         `${chunkEnd.toISOString().slice(0, 10)} 23:59:59`,
       );
-      for (const [ts, open, high, low, close, volume] of data.candles) {
-        // Kite returns "2026-01-01T09:15:00+0530"; normalise the offset for Date parsing.
-        candles.push({ time: new Date(ts.replace(/([+-]\d\d)(\d\d)$/, "$1:$2")).toISOString(), open, high, low, close, volume });
-      }
+      candles.push(...parseKiteCandles(data.candles));
       start = new Date(chunkEnd.getTime() + 86_400_000);
     }
     return NextResponse.json({ candles, lastPrice: info.last_price });

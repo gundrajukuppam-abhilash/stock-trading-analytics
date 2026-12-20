@@ -14,16 +14,21 @@ export type Zoom = {
   slice: <T>(data: T[]) => T[];
 };
 
-/** Zoom state over a series of `n` points. Resets when `n` changes. */
-export function useZoom(n: number): Zoom {
-  const [range, setRange] = useState<Range>(() => fullRange(n));
-  const [lastN, setLastN] = useState(n);
-  if (lastN !== n) {
-    setLastN(n);
-    setRange(fullRange(n));
+/**
+ * Zoom state over a series of `n` points. Resets to `initial` (default: everything)
+ * when `n` or `resetKey` changes.
+ */
+export function useZoom(n: number, opts: { resetKey?: string; initial?: (n: number) => Range } = {}): Zoom {
+  const start = () => (opts.initial ? opts.initial(n) : fullRange(n));
+  const key = `${n}|${opts.resetKey ?? ""}`;
+  const [range, setRange] = useState<Range>(start);
+  const [lastKey, setLastKey] = useState(key);
+  if (lastKey !== key) {
+    setLastKey(key);
+    setRange(start());
   }
   const zoomBy = useCallback((f: number, a = 0.5) => setRange((r) => zoomRange(r, n, f, a)), [n]);
-  const reset = useCallback(() => setRange(fullRange(n)), [n]);
+  const reset = useCallback(() => setRange(fullRange(n)), [n]); // "Reset" always shows everything
   const [from, to] = sliceBounds(range, n);
   const slice = useCallback(<T,>(data: T[]) => data.slice(from, to), [from, to]);
   return { n, range, setRange, zoomBy, reset, zoomed: isZoomed(range, n), slice };

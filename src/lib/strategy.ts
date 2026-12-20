@@ -85,7 +85,7 @@ export function biasSeries(candles: Candle[]): Bias[] {
   return out;
 }
 
-interface DayContext {
+export interface DayContext {
   pdh: number;
   pdl: number;
   dailyBias: Bias;
@@ -96,7 +96,7 @@ interface DayContext {
  * Returns a lookup giving, for any trading date, the context known before that session opens:
  * only daily candles dated strictly before it, and only weeks that ended before its week.
  */
-function contextLookup(daily: Candle[]): (date: string) => DayContext | undefined {
+export function contextLookup(daily: Candle[]): (date: string) => DayContext | undefined {
   const days = [...daily].sort((a, b) => a.time.localeCompare(b.time));
   const dates = days.map((d) => istDate(d.time));
   const weekly = toWeekly(days);
