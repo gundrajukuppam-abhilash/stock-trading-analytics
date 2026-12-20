@@ -46,6 +46,12 @@ describe("day replay", () => {
     expect(d.trades[0].rupees).toBeGreaterThan(0);
   });
 
+  it("skips a setup whose R:R from the lines is 1:1 or worse", () => {
+    // Breaks the middle but closes at 1180: 20 points to the top against a 94-point stop.
+    const bars = day("2026-12-01", { 3: [1092, 1185, 1091, 1180] }, 8);
+    expect(playDay(bars, "2026-12-01", bars.length - 1, sources, s, null).trades).toHaveLength(0);
+  });
+
   it("keeps the trade open while the session is still running", () => {
     const bars = day("2026-12-01", { 3: BREAK }, 8);
     const d = playDay(bars, "2026-12-01", bars.length - 1, sources, s, null);

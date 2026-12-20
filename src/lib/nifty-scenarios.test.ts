@@ -43,12 +43,12 @@ describe("tomorrow's plan", () => {
     expect(by("down").open).toBeCloseTo(24900, 6);
   });
 
-  it("picks the nearest trigger that pays at least 1.5× its risk", () => {
+  it("picks the nearest trigger whose R:R is above 1:1", () => {
     const down = by("down").best!;
     expect(down.setup).toBe("MIDDLE BREAK UP"); // 100 points below the middle; the bottom is 285 away
     expect(down.distance).toBeCloseTo(100, 6);
     expect(down.target).toBe(25400); // the channel top
-    expect(down.reward).toBeGreaterThanOrEqual(1.5 * down.risk);
+    expect(down.reward).toBeGreaterThan(down.risk);
     expect(down.plan!.lots).toBeGreaterThan(0);
   });
 

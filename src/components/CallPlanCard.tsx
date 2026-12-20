@@ -244,11 +244,16 @@ export interface NextTrade {
   plan: CallPlan | null;
 }
 
+/** Reward to risk from the chart levels, as "1:1.8". */
+const rr = (t: { entry: number; stop: number; target: number }) => `1:${(Math.abs(t.target - t.entry) / Math.abs(t.entry - t.stop)).toFixed(1)}`;
+
 /** One call: BUY CE / PE title and its levels. */
 function Call({ t, sym, first }: { t: { side: Side; entry: number; stop: number; target: number; plan: CallPlan | null }; sym: string; first: boolean }) {
   return (
     <div style={first ? undefined : { marginTop: 6, paddingTop: 6, borderTop: "1px solid var(--border)" }}>
-      <div style={{ fontWeight: 700, color: sideColor(t.side), fontSize: 13 }}>{callTitle(t.plan, sym, t.side)}</div>
+      <div style={{ fontWeight: 700, color: sideColor(t.side), fontSize: 13 }}>
+        {callTitle(t.plan, sym, t.side)} <span className="muted" style={{ fontWeight: 400 }}>· R:R {rr(t)}</span>
+      </div>
       <Levels entryLabel={buyAt(t.side)} entry={t.entry} stop={t.stop} target={t.target} plan={t.plan} />
       {noFit(t.plan, sym) && <div className="muted">{noFit(t.plan, sym)}</div>}
     </div>

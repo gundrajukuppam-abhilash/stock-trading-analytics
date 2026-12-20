@@ -658,7 +658,7 @@ function PositionalPanel({
         </>
       ) : (
         <div>
-          <strong>No long setup pays 1.5× its risk from here.</strong>
+          <strong>No setup with R:R above 1:1 from here.</strong>
           {watch[0] && (
             <div className="muted">
               Watch: {labelOf(watch[0].channel)} — {watch[0].text}

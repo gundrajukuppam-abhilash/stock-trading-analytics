@@ -230,7 +230,7 @@ export function bestTrade(
       });
     }
   }
-  const paying = all.filter((t) => t.reward >= MIN_REWARD_RISK * t.risk);
+  const paying = all.filter((t) => t.reward > MIN_REWARD_RISK * t.risk);
   // Prefer trades a lot of which fits the limits; if none does, still show the levels (the plan says why it doesn't fit).
   const fits = paying.filter((t) => !t.plan || t.plan.lots > 0);
   const good = fits.length || !opt || !paying.some((t) => t.plan) ? fits : paying;
