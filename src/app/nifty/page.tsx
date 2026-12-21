@@ -28,8 +28,7 @@ export default function NiftyPage() {
       <main className="container page">
         <h1 style={{ fontSize: 24, marginBottom: 4 }}>Nifty 50 analysis</h1>
         <p className="muted" style={{ marginTop: 0, marginBottom: 20 }}>
-          How much Nifty moves in a day, week or month, price action on candlestick charts, price channels for Nifty and its 50 stocks on 5-minute to weekly candles, and what happened after similar patterns in the
-          past.
+          How much Nifty moves in a day, week or month, and price channels with CE / PE calls for Nifty and its 50 stocks.
         </p>
         <NiftyTab />
       </main>
