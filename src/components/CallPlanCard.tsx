@@ -211,7 +211,7 @@ export function PlanPanel({
   labelOf: (key: string) => string;
   watch: { channel: string; text: string }[];
   preview: string | null;
-  onHide: () => void;
+  onHide?: () => void;
 }) {
   const open = today?.open ?? null;
   const closed = today?.trades.filter((t) => t.result) ?? [];
@@ -220,7 +220,7 @@ export function PlanPanel({
     <div style={box}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
         {open ? <Open t={open} ltp={ltp} ctx={ctx} grade={openGrade} why={openWhy} /> : today?.blocked ? <Blocked /> : <Wait next={nextSession} trades={next} sym={ctx.sym} lean={ctx.lean} />}
-        <HideBtn onHide={onHide} />
+        {onHide && <HideBtn onHide={onHide} />}
       </div>
       {closed.length > 0 && (
         <div className="muted" style={{ marginTop: 4 }}>
@@ -317,7 +317,7 @@ function Wait({ next, trades, sym, lean }: { next: boolean; trades: NextTrade[];
   return (
     <div>
       <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 2 }}>
-        ◆ {next ? "Next session" : "Wait"}
+        ◆ {next ? "Session closed" : "Wait"}
         {trades.length > 1 ? " · whichever triggers" : trades.length ? "" : lean?.lean === "flat" ? " · no call on a flat day" : " · no call yet"}
         <LeanTag lean={lean} />
       </div>

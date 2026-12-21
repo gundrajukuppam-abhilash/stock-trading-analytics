@@ -144,6 +144,8 @@ export default function NiftyChannels() {
   const [trader, setTrader] = useTraderSettings();
   const [panel, setPanel] = useState(true);
   const [gapPick, setGapPick] = useState<GapKind>("flat");
+  /** Which call panel shows: today's running session or tomorrow's plan (default: today while trading, tomorrow after the close). */
+  const [view, setView] = useState<"today" | "tomorrow" | null>(null);
 
   const phone = () => window.matchMedia("(max-width: 600px)").matches;
   useEffect(() => {
@@ -394,8 +396,9 @@ export default function NiftyChannels() {
   const firstDay = days[Math.max(0, days.length - sessions)];
   const start = frame.intraday ? bars.findIndex((b) => b.day === firstDay) : Math.max(0, n - sessions);
   const sessionDone = frame.intraday && last.time === frame.last;
-  const leanRead = frame.intraday && leanOf ? leanOf(sessionDone ? nextSession(last.day) : last.day) : null;
-  const ctx: PanelCtx = { sym: sym.code, exit: frame.last, from: frame.tradeFrom, candle: frame.label, lean: leanRead ?? undefined };
+  const shownView = view ?? (sessionDone ? "tomorrow" : "today");
+  const ctx: PanelCtx = { sym: sym.code, exit: frame.last, from: frame.tradeFrom, candle: frame.label, lean: frame.intraday && leanOf ? leanOf(last.day) : undefined };
+  const tomorrowCtx: PanelCtx = { ...ctx, lean: frame.intraday && leanOf ? leanOf(nextSession(last.day)) : undefined };
   const when = (b: Bar15) => (frame.intraday ? `${fmtDate(b.day)} ${b.time}` : frame.id === "1wk" ? `week of ${fmtDate(b.day)}` : fmtDate(b.day));
   const formingBar = raw && raw.length > n && raw[raw.length - 1].day === last.day ? raw[raw.length - 1] : null;
   const visible = formingBar ? [...bars.slice(start), formingBar] : bars.slice(start);
@@ -418,7 +421,8 @@ export default function NiftyChannels() {
   );
   const open = today?.open ?? null;
   // After the close: tomorrow's plan for a gap-up, flat or gap-down open, drawn in the projected area.
-  const stats = sessionDone && opt ? gapStats(bars) : null;
+  // Tomorrow's plan from the candles so far (final once today closes).
+  const stats = frame.intraday && opt ? gapStats(bars) : null;
   const TF_NAME: Record<string, string> = { "1h": "1-hour", "1d": "daily", "1wk": "weekly" };
   /** One line: the setup and its channel, then the higher-timeframe channels that point the call's way. */
   const whyOf = (side: "up" | "down", name: SetupName, channel: string, day: string) => {
@@ -626,8 +630,8 @@ export default function NiftyChannels() {
           onPick={taps ? pick : undefined}
           draft={(taps ?? []).filter((t) => t.i >= start).map((t) => ({ i: t.i - start, price: t.price }))}
           trades={marks}
-          lines={sessionDone ? tomorrowLines : planLines}
-          points={gapPoints}
+          lines={shownView === "tomorrow" ? tomorrowLines : planLines}
+          points={shownView === "tomorrow" ? gapPoints : []}
           forming={!!formingBar}
           overlay={
             !frame.intraday ? (
@@ -638,21 +642,25 @@ export default function NiftyChannels() {
                   Show levels
                 </button>
               )
-            ) : tomorrow && stats ? null : panel ? (
-              <PlanPanel today={sessionDone && today ? { ...today, open: null, blocked: null } : today} dayLabel={sessionDone ? fmtDate(last.day).replace(/ \d{2,4}$/, "") : "Today"} nextSession={sessionDone} ltp={ltp} forming={formingBar?.time ?? null} labelOf={labelOf} watch={watch} preview={preview} ctx={ctx} priced={priced} openGrade={open ? gradeAt(open.side, open.name, open.entryIndex, open.entry) : null} openWhy={open ? whyOf(open.side, open.name, open.channel, last.day) : undefined} next={nextCalls.map((t) => ({ label: labelOf(t.channel), side: t.side, setup: SETUP_LABEL[t.setup], entry: t.entry, stop: t.stop, t1: t.t1, target: t.target, plan: t.plan, grade: gradeAt(t.side, t.setup, n - 1, t.entry), why: whyOf(t.side, t.setup, t.channel, last.day) }))} onHide={() => setPanel(false)} />
-            ) : (
-              <button className="btn btn-sm" onClick={() => setPanel(true)}>
-                {open ? "▲ In a trade — show" : "Show trade plan"}
-              </button>
-            )
+            ) : null
           }
           height={460}
           ariaLabel={`${sym.name} ${frame.label} candles with price channels and the call-buy plan`}
         />
-        {frame.intraday && tomorrow && stats && (
-          // After the close, tomorrow's call sits under the chart instead of over it.
+        {frame.intraday && (
+          // Today's running session or tomorrow's plan, under the chart.
           <div style={{ marginTop: 8, maxWidth: 460 }}>
-            <ScenarioPanel
+            <div className="seg" role="tablist" aria-label="Call panel" style={{ display: "inline-flex", marginBottom: 6 }}>
+              {(["today", "tomorrow"] as const).map((v) => (
+                <button key={v} role="tab" aria-selected={shownView === v} onClick={() => setView(v)} style={{ padding: "3px 12px" }}>
+                  {v === "today" ? (open ? "Today ▲ in trade" : "Today") : "Tomorrow"}
+                </button>
+              ))}
+            </div>
+            {shownView === "today" ? (
+              <PlanPanel today={sessionDone && today ? { ...today, open: null, blocked: null } : today} dayLabel={sessionDone ? fmtDate(last.day).replace(/ \d{2,4}$/, "") : "Today"} nextSession={sessionDone} ltp={ltp} forming={formingBar?.time ?? null} labelOf={labelOf} watch={watch} preview={preview} ctx={ctx} priced={priced} openGrade={open ? gradeAt(open.side, open.name, open.entryIndex, open.entry) : null} openWhy={open ? whyOf(open.side, open.name, open.channel, last.day) : undefined} next={nextCalls.map((t) => ({ label: labelOf(t.channel), side: t.side, setup: SETUP_LABEL[t.setup], entry: t.entry, stop: t.stop, t1: t.t1, target: t.target, plan: t.plan, grade: gradeAt(t.side, t.setup, n - 1, t.entry), why: whyOf(t.side, t.setup, t.channel, last.day) }))} />
+            ) : tomorrow && stats ? (
+              <ScenarioPanel
                 day={tomorrow.day}
                 scenarios={tomorrow.scenarios.map((sc) => ({
                   ...sc,
@@ -662,9 +670,12 @@ export default function NiftyChannels() {
                 pick={gapPick}
                 onPick={setGapPick}
                 lastDay={today ? { label: fmtDate(today.day).replace(/ \d{2,4}$/, ""), trades: today.trades.length, net: today.trades.reduce((a, t) => a + (t.rupees ?? 0), 0) } : null}
-                ctx={ctx}
+                ctx={tomorrowCtx}
                 priced={priced}
               />
+            ) : (
+              <div className="muted small">Not enough candles for tomorrow&apos;s plan.</div>
+            )}
           </div>
         )}
         <div className="legend" style={{ marginTop: 6, flexWrap: "wrap" }}>
