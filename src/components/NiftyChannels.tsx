@@ -419,6 +419,17 @@ export default function NiftyChannels() {
   const open = today?.open ?? null;
   // After the close: tomorrow's plan for a gap-up, flat or gap-down open, drawn in the projected area.
   const stats = sessionDone && opt ? gapStats(bars) : null;
+  const TF_NAME: Record<string, string> = { "1h": "1-hour", "1d": "daily", "1wk": "weekly" };
+  /** One line: the setup and its channel, then the higher-timeframe channels that point the call's way. */
+  const whyOf = (side: "up" | "down", name: SetupName, channel: string, day: string) => {
+    const setup = channel === LEVELS_KEY ? SETUP_LABEL[name] : `${SETUP_LABEL[name]} on the ${labelOf(channel)} channel`;
+    const l = leanOf?.(day);
+    if (!l) return setup;
+    const dir = side === "up" ? 1 : -1;
+    const agree = l.votes.filter((v) => v.vote === dir).map((v) => `${TF_NAME[v.tf] ?? v.tf} ${v.channel}`);
+    const score = `${l.score > 0 ? "+" : l.score < 0 ? "−" : ""}${Math.abs(l.score)}`;
+    return `${setup} · day ${l.lean} (${score})${agree.length ? `: ${agree.join(", ")} ${side === "up" ? "up" : "down"}` : ""}`;
+  };
   const tomorrow = stats && opt ? tomorrowPlan(bars, items.map(({ key, label, ch }) => ({ key, label, ch })), stats, sized, vol, records, frame, opt, trend?.(nextSession(last.day)) ?? null) : null;
   const picked = tomorrow?.scenarios.find((x) => x.kind === gapPick) ?? null;
   const nextX = n - start;
@@ -627,12 +638,25 @@ export default function NiftyChannels() {
                   Show levels
                 </button>
               )
-            ) : panel && tomorrow && stats ? (
-              <ScenarioPanel
+            ) : tomorrow && stats ? null : panel ? (
+              <PlanPanel today={sessionDone && today ? { ...today, open: null, blocked: null } : today} dayLabel={sessionDone ? fmtDate(last.day).replace(/ \d{2,4}$/, "") : "Today"} nextSession={sessionDone} ltp={ltp} forming={formingBar?.time ?? null} labelOf={labelOf} watch={watch} preview={preview} ctx={ctx} priced={priced} openGrade={open ? gradeAt(open.side, open.name, open.entryIndex, open.entry) : null} openWhy={open ? whyOf(open.side, open.name, open.channel, last.day) : undefined} next={nextCalls.map((t) => ({ label: labelOf(t.channel), side: t.side, setup: SETUP_LABEL[t.setup], entry: t.entry, stop: t.stop, t1: t.t1, target: t.target, plan: t.plan, grade: gradeAt(t.side, t.setup, n - 1, t.entry), why: whyOf(t.side, t.setup, t.channel, last.day) }))} onHide={() => setPanel(false)} />
+            ) : (
+              <button className="btn btn-sm" onClick={() => setPanel(true)}>
+                {open ? "▲ In a trade — show" : "Show trade plan"}
+              </button>
+            )
+          }
+          height={460}
+          ariaLabel={`${sym.name} ${frame.label} candles with price channels and the call-buy plan`}
+        />
+        {frame.intraday && tomorrow && stats && (
+          // After the close, tomorrow's call sits under the chart instead of over it.
+          <div style={{ marginTop: 8, maxWidth: 460 }}>
+            <ScenarioPanel
                 day={tomorrow.day}
                 scenarios={tomorrow.scenarios.map((sc) => ({
                   ...sc,
-                  calls: sc.calls.map((t) => ({ ...t, grade: bias ? gradeCall({ side: t.side, ...trendFor(tomorrow.day, t.side), price: t.entry, avg: null, volRank, record: scores?.find((x) => x.name === t.setup) ?? null }) : null })),
+                  calls: sc.calls.map((t) => ({ ...t, why: whyOf(t.side, t.setup, t.channel, tomorrow.day), grade: bias ? gradeCall({ side: t.side, ...trendFor(tomorrow.day, t.side), price: t.entry, avg: null, volRank, record: scores?.find((x) => x.name === t.setup) ?? null }) : null })),
                 }))}
                 stats={stats}
                 pick={gapPick}
@@ -640,19 +664,9 @@ export default function NiftyChannels() {
                 lastDay={today ? { label: fmtDate(today.day).replace(/ \d{2,4}$/, ""), trades: today.trades.length, net: today.trades.reduce((a, t) => a + (t.rupees ?? 0), 0) } : null}
                 ctx={ctx}
                 priced={priced}
-                onHide={() => setPanel(false)}
               />
-            ) : panel ? (
-              <PlanPanel today={sessionDone && today ? { ...today, open: null, blocked: null } : today} dayLabel={sessionDone ? fmtDate(last.day).replace(/ \d{2,4}$/, "") : "Today"} nextSession={sessionDone} ltp={ltp} forming={formingBar?.time ?? null} labelOf={labelOf} watch={watch} preview={preview} ctx={ctx} priced={priced} openGrade={open ? gradeAt(open.side, open.name, open.entryIndex, open.entry) : null} next={nextCalls.map((t) => ({ label: labelOf(t.channel), side: t.side, setup: SETUP_LABEL[t.setup], entry: t.entry, stop: t.stop, t1: t.t1, target: t.target, plan: t.plan, grade: gradeAt(t.side, t.setup, n - 1, t.entry) }))} onHide={() => setPanel(false)} />
-            ) : (
-              <button className="btn btn-sm" onClick={() => setPanel(true)}>
-                {open ? "▲ In a trade — show" : sessionDone ? "Show tomorrow's plan" : "Show trade plan"}
-              </button>
-            )
-          }
-          height={460}
-          ariaLabel={`${sym.name} ${frame.label} candles with price channels and the call-buy plan`}
-        />
+          </div>
+        )}
         <div className="legend" style={{ marginTop: 6, flexWrap: "wrap" }}>
           {shown.map((d) => (
             <span key={d.key}>

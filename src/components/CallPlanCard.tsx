@@ -190,11 +190,14 @@ export function PlanPanel({
   ctx = NIFTY_CTX,
   priced = "estimates",
   openGrade = null,
+  openWhy,
   onHide,
 }: {
   ctx?: PanelCtx;
   /** Grade of the trade being held, if any. */
   openGrade?: GradeResult | null;
+  /** Reason for the trade being held. */
+  openWhy?: string;
   /** Where premiums come from: "estimates", or Kite's prices. */
   priced?: string;
   /** The next CE and PE that could trigger, favoured side first. */
@@ -216,7 +219,7 @@ export function PlanPanel({
   return (
     <div style={box}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-        {open ? <Open t={open} ltp={ltp} ctx={ctx} grade={openGrade} /> : today?.blocked ? <Blocked /> : <Wait next={nextSession} trades={next} sym={ctx.sym} lean={ctx.lean} />}
+        {open ? <Open t={open} ltp={ltp} ctx={ctx} grade={openGrade} why={openWhy} /> : today?.blocked ? <Blocked /> : <Wait next={nextSession} trades={next} sym={ctx.sym} lean={ctx.lean} />}
         <HideBtn onHide={onHide} />
       </div>
       {closed.length > 0 && (
@@ -242,10 +245,12 @@ function GradeTag({ g }: { g?: GradeResult | null }) {
     </span>
   );
 }
+/** Why the call: its setup and channel, and the channel votes behind the day's side. */
+const Why = ({ why }: { why?: string }) => (why ? <div style={{ color: "var(--text)" }}>Why: {why}</div> : null);
 /** What disagrees with the call, one muted line. */
 const Misses = ({ g }: { g?: GradeResult | null }) => (g && g.misses.length ? <div className="muted">{g.misses.join(" · ")}</div> : null);
 
-function Open({ t, ltp, ctx, grade }: { t: PlannedTrade; ltp: number; ctx: PanelCtx; grade?: GradeResult | null }) {
+function Open({ t, ltp, ctx, grade, why }: { t: PlannedTrade; ltp: number; ctx: PanelCtx; grade?: GradeResult | null; why?: string }) {
   const p = t.plan!;
   const now = (ltp - t.entry) * (t.side === "up" ? 1 : -1) * p.delta * (p.cost / p.premium);
   return (
@@ -254,6 +259,7 @@ function Open({ t, ltp, ctx, grade }: { t: PlannedTrade; ltp: number; ctx: Panel
         {callTitle(p, ctx.sym, t.side)}
         <GradeTag g={grade} />
       </div>
+      <Why why={why} />
       <Misses g={grade} />
       <Levels entryLabel="Bought" entry={t.entry} stop={t.stop} t1={t.t1Index === undefined ? t.t1 : undefined} target={t.target} plan={p} />
       {t.t1Index !== undefined && <div className="muted">T1 hit: {t1Lots(p.lots)} lot{t1Lots(p.lots) > 1 ? "s" : ""} booked, SL at cost</div>}
@@ -282,6 +288,7 @@ export interface NextTrade {
   target: number;
   plan: CallPlan | null;
   grade?: GradeResult | null;
+  why?: string;
 }
 
 /** Reward to risk from the chart levels, as "1:1.8". */
@@ -291,13 +298,14 @@ const rr = (t: { entry: number; stop: number; t1: number; target: number }) => {
 };
 
 /** One call: BUY CE / PE title and its levels. */
-function Call({ t, sym, first }: { t: { side: Side; entry: number; stop: number; t1: number; target: number; plan: CallPlan | null; grade?: GradeResult | null }; sym: string; first: boolean }) {
+function Call({ t, sym, first }: { t: { side: Side; entry: number; stop: number; t1: number; target: number; plan: CallPlan | null; grade?: GradeResult | null; why?: string }; sym: string; first: boolean }) {
   return (
     <div style={first ? undefined : { marginTop: 6, paddingTop: 6, borderTop: "1px solid var(--border)" }}>
       <div style={{ fontWeight: 700, color: sideColor(t.side), fontSize: 13 }}>
         {callTitle(t.plan, sym, t.side)} <span className="muted" style={{ fontWeight: 400 }}>· R:R {rr(t)}</span>
         <GradeTag g={t.grade} />
       </div>
+      <Why why={t.why} />
       <Misses g={t.grade} />
       <Levels entryLabel={buyAt(t.side)} entry={t.entry} stop={t.stop} t1={t.t1} target={t.target} plan={t.plan} />
       {noFit(t.plan, sym) && <div className="muted">{noFit(t.plan, sym)}</div>}
@@ -342,7 +350,7 @@ export function ScenarioPanel({
   pick: GapKind;
   onPick: (k: GapKind) => void;
   lastDay: { label: string; trades: number; net: number } | null;
-  onHide: () => void;
+  onHide?: () => void;
 }) {
   const sc = scenarios.find((x) => x.kind === pick)!;
   const pct = (v: number) => `${v >= 0 ? "+" : "−"}${Math.abs(v * 100).toFixed(2)}%`;
@@ -354,7 +362,7 @@ export function ScenarioPanel({
           {shortDate(day)} · opens ≈ {pts(sc.open)}
           <LeanTag lean={ctx.lean} />
         </div>
-        <HideBtn onHide={onHide} />
+        {onHide && <HideBtn onHide={onHide} />}
       </div>
       <div className="seg" role="tablist" aria-label="Opening scenario" style={{ margin: "6px 0", display: "flex" }}>
         {(["up", "flat", "down"] as GapKind[]).map((k) => (
