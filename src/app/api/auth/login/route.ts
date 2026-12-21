@@ -1,11 +1,19 @@
 import { randomBytes } from "node:crypto";
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { KITE_LOGIN_URL, kiteConfig } from "@/lib/kite";
 import { STATE_COOKIE } from "@/lib/session";
 
 /** Step 1: send the user to Zerodha's login page. */
-export async function GET() {
-  const { apiKey } = kiteConfig();
+export async function GET(req: NextRequest) {
+  let apiKey: string;
+  try {
+    ({ apiKey } = kiteConfig());
+  } catch (err) {
+    console.error(err);
+    const home = new URL("/", process.env.APP_URL ?? req.nextUrl.origin);
+    home.searchParams.set("error", "Zerodha login isn't set up on this site yet (missing Kite API keys)");
+    return NextResponse.redirect(home);
+  }
   const state = randomBytes(16).toString("hex");
 
   const url = new URL(KITE_LOGIN_URL);
