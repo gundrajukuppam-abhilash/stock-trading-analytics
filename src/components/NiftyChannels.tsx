@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { withTick } from "@/lib/stream";
 import { fmtDate } from "@/lib/format";
 import {
   backtest,
@@ -77,6 +78,7 @@ export interface Item {
 const STORE = "tl_nifty_channels";
 const OLD_STORE = "tl_nifty_channel";
 const REFRESH_MS = 60 * 1000;
+const STREAM_MS = 3 * 1000;
 /** Short chart tags for the trade markers: CE setups MB / BR, PE setups MD / TR. */
 const MARK: Record<SetupName, string> = {
   "MIDDLE BREAK UP": "MB",
@@ -131,6 +133,9 @@ export default function NiftyChannels() {
   const isNifty = sym.code === NIFTY.code;
   const [lotSizes, setLotSizes] = useState<Record<string, number>>({});
   const [raw, setRaw] = useState<Bar15[] | null>(null);
+  /** Latest traded price, streamed every few seconds while the market is open. */
+  const [tick, setTick] = useState<{ price: number; at: number; source: string } | null>(null);
+  const loadRef = useRef<(() => void) | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [vix, setVix] = useState<number | null>(null);
   const [volRank, setVolRank] = useState<number | null>(null);
@@ -177,6 +182,7 @@ export default function NiftyChannels() {
   useEffect(() => {
     let live = true;
     setRaw(null);
+    setTick(null);
     setError(null);
     const what = `${symbol} ${TF_LABEL[tf].toLowerCase()} prices`;
     const load = () =>
@@ -193,18 +199,46 @@ export default function NiftyChannels() {
           }
         })
         .catch((e) => live && setError(e instanceof Error ? e.message : `Could not load ${what}`));
+    // Live price: Kite when logged in, else Yahoo; folded into the forming candle.
+    const stream = () =>
+      fetch(`/api/market/ltp?symbol=${encodeURIComponent(symbol)}`, { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j) => live && j?.ltp && setTick({ price: j.ltp, at: j.at ?? nowSec(), source: j.source }))
+        .catch(() => undefined);
+    loadRef.current = () => {
+      load();
+      stream();
+      setNow(nowSec());
+    };
     load();
-    // While the market is open, fetch every minute, and re-check which candles have closed every 15 seconds.
+    if (marketOpen()) stream();
+    // While the market is open: candles every minute, the live price every 3 seconds (while the tab is visible).
     const id = setInterval(() => marketOpen() && load(), REFRESH_MS);
-    const tick = setInterval(() => marketOpen() && setNow(nowSec()), 15 * 1000);
+    const ticker = setInterval(() => {
+      if (!marketOpen()) return;
+      setNow(nowSec());
+      if (document.visibilityState === "visible") stream();
+    }, STREAM_MS);
     return () => {
       live = false;
+      loadRef.current = null;
       clearInterval(id);
-      clearInterval(tick);
+      clearInterval(ticker);
     };
   }, [symbol, tf]);
 
-  const bars = useMemo(() => (raw ? completed(raw, now, frameOf(tf)) : null), [raw, now, tf]);
+  // Downloaded candles with the live price folded in.
+  const merged = useMemo(() => (raw && tick ? withTick(raw, tick.price, tick.at, frameOf(tf)) : raw), [raw, tick, tf]);
+  // Completed candles only; kept as the same array while no new candle closes, so live ticks don't redo the replay.
+  const barsRef = useRef<Bar15[] | null>(null);
+  const bars = useMemo(() => {
+    if (!merged) return (barsRef.current = null);
+    const next = completed(merged, now, frameOf(tf));
+    const prev = barsRef.current;
+    const same = (a: Bar15, b: Bar15) => a.t === b.t && a.close === b.close && a.high === b.high && a.low === b.low;
+    if (prev && prev.length === next.length && next.length && same(prev[prev.length - 1], next[next.length - 1]) && prev[0].t === next[0].t) return prev;
+    return (barsRef.current = next);
+  }, [merged, now, tf]);
   // Nifty 15-min uses the rules exactly as written; any other chart scales its point distances (see Frame).
   const frame = useMemo(() => (isNifty && tf === "15m" ? NIFTY_15M : frameOf(tf, raw ? scaleFor(completed(raw, nowSec(), frameOf(tf))) : 1)), [isNifty, tf, raw]);
   const AUTO = useMemo(() => autoFor(frame), [frame]);
@@ -400,7 +434,7 @@ export default function NiftyChannels() {
   const ctx: PanelCtx = { sym: sym.code, exit: frame.last, from: frame.tradeFrom, candle: frame.label, lean: frame.intraday && leanOf ? leanOf(last.day) : undefined };
   const tomorrowCtx: PanelCtx = { ...ctx, lean: frame.intraday && leanOf ? leanOf(nextSession(last.day)) : undefined };
   const when = (b: Bar15) => (frame.intraday ? `${fmtDate(b.day)} ${b.time}` : frame.id === "1wk" ? `week of ${fmtDate(b.day)}` : fmtDate(b.day));
-  const formingBar = raw && raw.length > n && raw[raw.length - 1].day === last.day ? raw[raw.length - 1] : null;
+  const formingBar = merged && merged.length > n && merged[merged.length - 1].day === last.day ? merged[merged.length - 1] : null;
   const visible = formingBar ? [...bars.slice(start), formingBar] : bars.slice(start);
   const ltp = formingBar?.close ?? last.close;
   const labelOf = (k: string) => (k === LEVELS_KEY ? "Day levels" : undefined) ?? items.find((it) => it.key === k)?.label ?? sources.find((x) => x.key === k)?.label ?? k;
@@ -650,12 +684,23 @@ export default function NiftyChannels() {
         {frame.intraday && (
           // Today's running session or tomorrow's plan, under the chart.
           <div style={{ marginTop: 8, maxWidth: 460 }}>
-            <div className="seg" role="tablist" aria-label="Call panel" style={{ display: "inline-flex", marginBottom: 6 }}>
-              {(["today", "tomorrow"] as const).map((v) => (
-                <button key={v} role="tab" aria-selected={shownView === v} onClick={() => setView(v)} style={{ padding: "3px 12px" }}>
-                  {v === "today" ? (open ? "Today ▲ in trade" : "Today") : "Tomorrow"}
-                </button>
-              ))}
+            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 6 }}>
+              <div className="seg" role="tablist" aria-label="Call panel" style={{ display: "inline-flex" }}>
+                {(["today", "tomorrow"] as const).map((v) => (
+                  <button key={v} role="tab" aria-selected={shownView === v} onClick={() => setView(v)} style={{ padding: "3px 12px" }}>
+                    {v === "today" ? (open ? "Today ▲ in trade" : "Today") : "Tomorrow"}
+                  </button>
+                ))}
+              </div>
+              <button className="btn btn-sm" onClick={() => loadRef.current?.()} aria-label="Refresh prices and calls">
+                ↻ Refresh
+              </button>
+              {tick && marketOpen() && (
+                <span className="small muted" title={tick.source === "kite" ? "Live price from Kite every 3 seconds" : "Live price from Yahoo every 3 seconds (can lag; log in to Zerodha for real time)"}>
+                  <span style={{ color: "var(--profit)" }}>●</span> Live {px(tick.price)}
+                  {tick.source === "kite" ? " · Kite" : ""}
+                </span>
+              )}
             </div>
             {shownView === "today" ? (
               <PlanPanel today={sessionDone && today ? { ...today, open: null, blocked: null } : today} dayLabel={sessionDone ? fmtDate(last.day).replace(/ \d{2,4}$/, "") : "Today"} nextSession={sessionDone} ltp={ltp} forming={formingBar?.time ?? null} labelOf={labelOf} watch={watch} preview={preview} ctx={ctx} priced={priced} openGrade={open ? gradeAt(open.side, open.name, open.entryIndex, open.entry) : null} openWhy={open ? whyOf(open.side, open.name, open.channel, last.day) : undefined} next={nextCalls.map((t) => ({ label: labelOf(t.channel), side: t.side, setup: SETUP_LABEL[t.setup], entry: t.entry, stop: t.stop, t1: t.t1, target: t.target, plan: t.plan, grade: gradeAt(t.side, t.setup, n - 1, t.entry), why: whyOf(t.side, t.setup, t.channel, last.day) }))} />
