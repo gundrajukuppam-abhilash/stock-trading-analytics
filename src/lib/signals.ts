@@ -2,6 +2,7 @@ import { type Candle, istTime } from "./candles";
 import { istDate } from "./instruments";
 import { type RuleStrategy, simulateRules } from "./rule-strategy";
 import { type AlgoTrade, type Bias, type DayContext, type StrategyConfig, contextLookup, simulate } from "./strategy";
+import { nextTradingDay } from "./market-hours";
 
 /**
  * Signal scanner: runs the multi-timeframe price-action strategy (strategy.ts)
@@ -50,13 +51,8 @@ export function marketIsOpen(now = new Date()): boolean {
   return t >= MARKET_OPEN && t < MARKET_CLOSE;
 }
 
-/** Next weekday after an IST date (holidays aren't known, so this may be a market holiday). */
-export function nextWeekday(date: string): string {
-  const d = new Date(`${date}T00:00:00Z`);
-  do d.setUTCDate(d.getUTCDate() + 1);
-  while (d.getUTCDay() === 0 || d.getUTCDay() === 6);
-  return d.toISOString().slice(0, 10);
-}
+/** Next trading day after an IST date (weekends and known NSE holidays skipped). */
+export const nextWeekday = nextTradingDay;
 
 const biasAgrees = (ctx: DayContext, want: Bias, cfg: StrategyConfig) =>
   (!cfg.useWeeklyBias || ctx.weeklyBias === want) && (!cfg.useDailyBias || ctx.dailyBias === want);

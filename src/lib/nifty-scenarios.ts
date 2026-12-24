@@ -7,6 +7,7 @@ import { type Bar15, type Channel, candleOf, type Frame, lineAt, MAX_RISK, MIN_R
 import type { GradeResult } from "./signal-grade";
 import { avgDailyRange, type DayRange, MIN_REWARD_RISK, type Side, targets } from "./nifty-plan";
 import { buyerBlock, type CallPlan, NIFTY_OPTIONS, type OptionRight, type OptionSpec, planCall, type TraderSettings } from "./nifty-options";
+import { nextTradingDay } from "./market-hours";
 
 export type GapKind = "up" | "flat" | "down";
 export const GAP_THRESHOLD = 0.002;
@@ -41,13 +42,8 @@ export function gapStats(bars: Bar15[], threshold = GAP_THRESHOLD): GapStats {
   };
 }
 
-/** The next weekday after `day` (exchange holidays aren't known here). */
-export function nextSession(day: string): string {
-  const d = new Date(`${day}T00:00:00Z`);
-  do d.setUTCDate(d.getUTCDate() + 1);
-  while (d.getUTCDay() === 0 || d.getUTCDay() === 6);
-  return d.toISOString().slice(0, 10);
-}
+/** The next trading session after `day`: weekends and known NSE holidays are skipped. */
+export const nextSession = nextTradingDay;
 
 export interface ChannelInput {
   key: string;
