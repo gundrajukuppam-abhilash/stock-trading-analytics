@@ -311,9 +311,6 @@ export default function CandleChart({
         {future > 0 && (
           <g>
             <rect x={x(n) - band / 2} y={M.top} width={future * band} height={plotH} fill="var(--grid)" fillOpacity={0.35} />
-            <text x={x(n) - band / 2 + 4} y={M.top + 12} fontSize={10} fill="var(--text-2)">
-              projected
-            </text>
           </g>
         )}
         </g>
