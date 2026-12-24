@@ -3,6 +3,7 @@ import { type Bar15, frameOf, type FrameId, parseYahoo15m, parseYahooBars } from
 import type { Ticker } from "./symbols";
 import { percentileRank, realisedVol, rollingVol } from "./nifty-data-math";
 import { istDate } from "./instruments";
+import { marketOpen } from "./market-hours";
 import type { DailyBar } from "./nifty-stats";
 
 const YAHOO_CHART = "https://query1.finance.yahoo.com/v8/finance/chart/%5ENSEI";
@@ -89,13 +90,19 @@ const FRAME_QUERY: Record<FrameId, { interval: string; range?: string; refresh: 
 };
 export const refreshFor = (tf: FrameId) => FRAME_QUERY[tf].refresh;
 
-/** Candles for any symbol and timeframe (daily and weekly: the full history). */
-export async function fetchCandles(sym: Ticker, tf: FrameId): Promise<Bar15[]> {
+/** How long a timeframe's candles may be cached: a few seconds for intraday charts while the market is open. */
+export function cacheSeconds(tf: FrameId, open = marketOpen()): number {
+  return open && frameOf(tf).intraday ? LIVE_REFRESH_SECONDS : FRAME_QUERY[tf].refresh;
+}
+export const LIVE_REFRESH_SECONDS = 10;
+
+/** Candles for any symbol and timeframe (daily and weekly: the full history). `fresh` skips every cache (the Refresh button). */
+export async function fetchCandles(sym: Ticker, tf: FrameId, fresh = false): Promise<Bar15[]> {
   const q = FRAME_QUERY[tf];
   const qs = new URLSearchParams(q.range ? { interval: q.interval, range: q.range } : { interval: q.interval, period1: "0", period2: String(Math.floor(Date.now() / 1000)) });
   const res = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym.yahoo)}?${qs}`, {
     headers: { "User-Agent": "Mozilla/5.0 (compatible; TradeLens/1.0)", Accept: "application/json" },
-    next: { revalidate: q.refresh },
+    ...(fresh ? { cache: "no-store" as const } : { next: { revalidate: cacheSeconds(tf) } }),
   });
   if (!res.ok) throw new Error(`Market data provider returned ${res.status}`);
   return parseYahooBars(await res.json(), frameOf(tf)).map((b) => ({ ...b, open: r2(b.open), high: r2(b.high), low: r2(b.low), close: r2(b.close) }));

@@ -39,9 +39,6 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
                 Login with Zerodha Kite
               </a>
             )}
-            <Link className="btn btn-lg" href="/dashboard?demo=1">
-              Try with sample data
-            </Link>
             <Link className="btn btn-lg" href="/nifty">
               Nifty analysis (no login)
             </Link>
