@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type ScanSeries, loadScanBatch } from "@/lib/market-data";
 import { SCAN_UNIVERSE, type UniverseItem, shortSymbol } from "@/lib/nifty50";
+import { DEFAULT_RULE_STRATEGIES, EXAMPLE_RULE, RULE_HELP, type RuleStrategy, validateStrategy } from "@/lib/rule-strategy";
 import { type EntryMode, type ScanResult, type SetupState, marketIsOpen, scanRank, scanSymbol } from "@/lib/signals";
 import { type AlgoTrade, type Bias, DEFAULT_CONFIG, type StrategyConfig } from "@/lib/strategy";
 import { SignalChart } from "./SignalChart";
@@ -16,6 +17,20 @@ type Filter = "all" | "active" | "fresh" | "watch_long" | "watch_short";
 const fmtPx = (n: number) => n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fmtWhen = (iso: string) =>
   new Date(iso).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata" });
+
+const ALGO = "algo";
+const NEW = "new";
+const LS_CUSTOM = "signals.customStrategies";
+const LS_PICK = "signals.strategy";
+
+function loadCustom(): RuleStrategy[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(LS_CUSTOM) ?? "[]");
+    return Array.isArray(v) ? v.filter((x) => x && typeof x.id === "string" && typeof x.ce === "string" && typeof x.pe === "string") : [];
+  } catch {
+    return [];
+  }
+}
 
 const SETUP_LABEL: Record<SetupState, string> = {
   long_active: "Buy CE active",
@@ -32,6 +47,9 @@ export default function SignalsTab({ demo }: { demo: boolean }) {
   const [fatal, setFatal] = useState<string | null>(null);
   const [scannedAt, setScannedAt] = useState<Date | null>(null);
   const [mode, setMode] = useState<EntryMode>("all");
+  const [pick, setPick] = useState<string>(ALGO);
+  const [custom, setCustom] = useState<RuleStrategy[]>([]);
+  const [editing, setEditing] = useState<RuleStrategy | null>(null);
   const [cfg, setCfg] = useState<StrategyConfig>(DEFAULT_CONFIG);
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
@@ -76,13 +94,49 @@ export default function SignalsTab({ demo }: { demo: boolean }) {
     setProgress(null);
   }, [demo]);
 
-  // First scan on open.
+  // Saved strategies and the last pick live in this browser.
   useEffect(() => {
-    scan();
-    return () => {
+    const saved = loadCustom();
+    setCustom(saved);
+    const last = localStorage.getItem(LS_PICK);
+    if (last && (last === ALGO || [...DEFAULT_RULE_STRATEGIES, ...saved].some((x) => x.id === last))) setPick(last);
+  }, []);
+  useEffect(() => {
+    if (pick !== NEW) localStorage.setItem(LS_PICK, pick);
+  }, [pick]);
+  useEffect(
+    () => () => {
       runId.current++;
-    };
-  }, [scan]);
+    },
+    [],
+  );
+
+  const allStrategies = useMemo(() => [...DEFAULT_RULE_STRATEGIES, ...custom], [custom]);
+  const rule = pick === ALGO ? null : (allStrategies.find((x) => x.id === pick) ?? null);
+  const strategy: EntryMode | RuleStrategy = rule ?? mode;
+
+  const choose = (id: string) => {
+    if (id === NEW) {
+      setEditing({ id: `my-${Date.now().toString(36)}`, name: `My strategy ${custom.length + 1}`, ...EXAMPLE_RULE, stop: "candle" });
+      return;
+    }
+    setEditing(null);
+    setPick(id);
+  };
+  const saveStrategy = (st: RuleStrategy) => {
+    const next = custom.some((x) => x.id === st.id) ? custom.map((x) => (x.id === st.id ? st : x)) : [...custom, st];
+    setCustom(next);
+    localStorage.setItem(LS_CUSTOM, JSON.stringify(next));
+    setPick(st.id);
+    setEditing(null);
+  };
+  const deleteStrategy = (id: string) => {
+    const next = custom.filter((x) => x.id !== id);
+    setCustom(next);
+    localStorage.setItem(LS_CUSTOM, JSON.stringify(next));
+    setPick(ALGO);
+    setEditing(null);
+  };
 
   // Re-scan every 15 minutes while the market is open (live data only).
   useEffect(() => {
@@ -98,11 +152,11 @@ export default function SignalsTab({ demo }: { demo: boolean }) {
     const now = new Date();
     const out = new Map<string, ScanResult>();
     for (const [sym, s] of series) {
-      const r = scanSymbol(sym, s.daily, s.m15, cfg, mode, now);
+      const r = scanSymbol(sym, s.daily, s.m15, cfg, strategy, now);
       if (r) out.set(sym, r);
     }
     return out;
-  }, [series, cfg, mode]);
+  }, [series, cfg, strategy]);
 
   // Alerts: a new Buy CE / Buy PE today, and its target or stop, on any of the 50 stocks or the index.
   useEffect(() => {
@@ -163,6 +217,30 @@ export default function SignalsTab({ demo }: { demo: boolean }) {
       <div className="card">
         <div className="filters" style={{ marginBottom: 10 }}>
           <label className="check">
+            Strategy
+            <select value={editing && !custom.some((x) => x.id === editing.id) ? NEW : pick} onChange={(e) => choose(e.target.value)}>
+              <option value={ALGO}>Algo price action</option>
+              <optgroup label="Defaults">
+                {DEFAULT_RULE_STRATEGIES.map((x) => (
+                  <option key={x.id} value={x.id}>
+                    {x.name}
+                  </option>
+                ))}
+              </optgroup>
+              {custom.length > 0 && (
+                <optgroup label="Mine">
+                  {custom.map((x) => (
+                    <option key={x.id} value={x.id}>
+                      {x.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              <option value={NEW}>+ Write your own</option>
+            </select>
+          </label>
+          {pick === ALGO && !editing && (
+          <label className="check">
             Entry
             <select value={mode} onChange={(e) => setMode(e.target.value as EntryMode)}>
               <option value="all">All setups</option>
@@ -173,6 +251,12 @@ export default function SignalsTab({ demo }: { demo: boolean }) {
               <option value="orb">Opening range</option>
             </select>
           </label>
+          )}
+          {rule && !editing && (
+            <button type="button" className="btn btn-sm" onClick={() => setEditing(rule.builtIn ? { ...rule, id: `my-${Date.now().toString(36)}`, name: `${rule.name} (mine)`, builtIn: false } : rule)}>
+              {rule.builtIn ? "Edit a copy" : "Edit"}
+            </button>
+          )}
           <label className="check">
             <input type="checkbox" checked={cfg.useWeeklyBias} onChange={(e) => set("useWeeklyBias", e.target.checked)} /> Weekly bias
           </label>
@@ -197,10 +281,31 @@ export default function SignalsTab({ demo }: { demo: boolean }) {
           )}
           {!demo && <AlertButton {...alerts} />}
           <button className="btn btn-primary btn-sm" onClick={scan} disabled={!!progress}>
-            {progress ? `Scanning ${progress.done}/${progress.total}…` : "Scan now"}
+            {progress ? `Scanning ${progress.done}/${progress.total}…` : "Start scan"}
           </button>
         </div>
+        {editing && (
+          <StrategyEditor
+            key={editing.id}
+            initial={editing}
+            canDelete={custom.some((x) => x.id === editing.id)}
+            onSave={saveStrategy}
+            onCancel={() => setEditing(null)}
+            onDelete={() => deleteStrategy(editing.id)}
+          />
+        )}
+        {rule && !editing && (
+          <div className="muted small rule-view">
+            <div>
+              <span className="pos">Buy CE</span> when <code>{rule.ce || "—"}</code>
+            </div>
+            <div>
+              <span className="neg">Buy PE</span> when <code>{rule.pe || "—"}</code>
+            </div>
+          </div>
+        )}
         <div className="muted small">
+          {!scannedAt && !progress && "Pick a strategy and press Start scan."}
           {scannedAt ? `Scanned ${fmtWhen(scannedAt.toISOString())}` : ""}
           {results.size > 0 && (anyLive ? " · live" : " · levels for next session")}
           {demo ? " · demo prices" : ""}
@@ -218,6 +323,8 @@ export default function SignalsTab({ demo }: { demo: boolean }) {
         <IndexCard item={index} r={indexResult} onOpen={() => setSelected(index.symbol)} active={selected === index.symbol} />
       )}
 
+      {(scannedAt || progress) && (
+      <>
       <div className="tiles">
         <CountTile label="Buy CE active" value={counts.long_active} tone="pos" onClick={() => setFilter("active")} />
         <CountTile label="Buy PE active" value={counts.short_active} tone="neg" onClick={() => setFilter("active")} />
@@ -296,11 +403,73 @@ export default function SignalsTab({ demo }: { demo: boolean }) {
           </table>
         </div>
       </div>
+      </>
+      )}
     </div>
   );
 }
 
 // ---------------------------------------------------------------------------
+
+function StrategyEditor({
+  initial,
+  canDelete,
+  onSave,
+  onCancel,
+  onDelete,
+}: {
+  initial: RuleStrategy;
+  canDelete: boolean;
+  onSave: (s: RuleStrategy) => void;
+  onCancel: () => void;
+  onDelete: () => void;
+}) {
+  const [s, setS] = useState<RuleStrategy>(initial);
+  const error = validateStrategy(s);
+  const upd = <K extends keyof RuleStrategy>(k: K, v: RuleStrategy[K]) => setS((x) => ({ ...x, [k]: v }));
+  return (
+    <div className="rule-editor">
+      <input value={s.name} onChange={(e) => upd("name", e.target.value)} placeholder="Name" aria-label="Strategy name" />
+      <label>
+        <span className="pos">Buy CE when</span>
+        <input value={s.ce} onChange={(e) => upd("ce", e.target.value)} spellCheck={false} placeholder="close > ema(20) and rsi(14) > 55" />
+      </label>
+      <label>
+        <span className="neg">Buy PE when</span>
+        <input value={s.pe} onChange={(e) => upd("pe", e.target.value)} spellCheck={false} placeholder="close < ema(20) and rsi(14) < 45" />
+      </label>
+      <div className="filters">
+        <label className="check">
+          Stop
+          <select value={s.stop} onChange={(e) => upd("stop", e.target.value as RuleStrategy["stop"])}>
+            <option value="candle">Signal candle</option>
+            <option value="atr">1.5 × ATR</option>
+          </select>
+        </label>
+        <span className="spacer" style={{ flex: 1 }} />
+        {canDelete && (
+          <button type="button" className="btn btn-sm" onClick={onDelete}>
+            Delete
+          </button>
+        )}
+        <button type="button" className="btn btn-sm" onClick={onCancel}>
+          Cancel
+        </button>
+        <button type="button" className="btn btn-primary btn-sm" disabled={!!error || !s.name.trim()} onClick={() => onSave({ ...s, name: s.name.trim() })}>
+          Save
+        </button>
+      </div>
+      {error ? <div className="neg small">{error}</div> : null}
+      <details className="muted small">
+        <summary>What can I write?</summary>
+        <p>Checked on every closed 15-minute candle. The call fires at that close.</p>
+        <p>
+          <code>{RULE_HELP}</code>
+        </p>
+      </details>
+    </div>
+  );
+}
 
 function IndexCard({ item, r, onOpen, active }: { item: UniverseItem; r: ScanResult; onOpen: () => void; active: boolean }) {
   return (
