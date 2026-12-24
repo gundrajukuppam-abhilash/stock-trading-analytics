@@ -297,7 +297,6 @@ export default function NiftyChannels() {
     return ivs.length ? (ivs.reduce((a, b) => a + b, 0) / ivs.length) * 100 : null;
   }, [quote, qKey, lastBar, qExpiry, qStrike]);
   const vol = liveIv ?? vix;
-  const priced = liveIv ? `Kite prices (IV ${liveIv.toFixed(1)}%)` : "estimates";
   // CE or PE: the side the Algo strategy's price-action bias favours for each session.
   // The day's lean (positive → CE, negative → PE, flat → either) from the 1-hour, daily and weekly channels.
   const [higher, setHigher] = useState<HigherFrame[] | null>(null);
@@ -450,7 +449,6 @@ export default function NiftyChannels() {
   const shownView = view ?? (sessionDone ? "tomorrow" : "today");
   const ctx: PanelCtx = { sym: sym.code, exit: frame.last, from: frame.tradeFrom, candle: frame.label, lean: frame.intraday && leanOf ? leanOf(last.day) : undefined };
   const tomorrowCtx: PanelCtx = { ...ctx, lean: frame.intraday && leanOf ? leanOf(nextSession(last.day)) : undefined };
-  const when = (b: Bar15) => (frame.intraday ? `${fmtDate(b.day)} ${b.time}` : frame.id === "1wk" ? `week of ${fmtDate(b.day)}` : fmtDate(b.day));
   const formingBar = merged && merged.length > n && merged[merged.length - 1].day === last.day ? merged[merged.length - 1] : null;
   const visible = formingBar ? [...bars.slice(start), formingBar] : bars.slice(start);
   const ltp = formingBar?.close ?? last.close;
@@ -474,17 +472,8 @@ export default function NiftyChannels() {
   // After the close: tomorrow's plan for a gap-up, flat or gap-down open, drawn in the projected area.
   // Tomorrow's plan from the candles so far (final once today closes).
   const stats = frame.intraday && opt ? gapStats(bars) : null;
-  const TF_NAME: Record<string, string> = { "1h": "1-hour", "1d": "daily", "1wk": "weekly" };
-  /** One line: the setup and its channel, then the higher-timeframe channels that point the call's way. */
-  const whyOf = (side: "up" | "down", name: SetupName, channel: string, day: string) => {
-    const setup = channel === LEVELS_KEY ? SETUP_LABEL[name] : `${SETUP_LABEL[name]} on the ${labelOf(channel)} channel`;
-    const l = leanOf?.(day);
-    if (!l) return setup;
-    const dir = side === "up" ? 1 : -1;
-    const agree = l.votes.filter((v) => v.vote === dir).map((v) => `${TF_NAME[v.tf] ?? v.tf} ${v.channel}`);
-    const score = `${l.score > 0 ? "+" : l.score < 0 ? "−" : ""}${Math.abs(l.score)}`;
-    return `${setup} · day ${l.lean} (${score})${agree.length ? `: ${agree.join(", ")} ${side === "up" ? "up" : "down"}` : ""}`;
-  };
+  /** "Bottom rejection · Intraday channel" (day-level setups have no channel). */
+  const strategyOf = (name: SetupName, channel: string) => (channel === LEVELS_KEY ? SETUP_LABEL[name] : `${SETUP_LABEL[name]} · ${labelOf(channel)} channel`);
   const tomorrow = stats && opt ? tomorrowPlan(bars, items.map(({ key, label, ch }) => ({ key, label, ch })), stats, sized, vol, records, frame, opt, trend?.(nextSession(last.day)) ?? null) : null;
   const picked = tomorrow?.scenarios.find((x) => x.kind === gapPick) ?? null;
   const nextX = n - start;
@@ -538,9 +527,6 @@ export default function NiftyChannels() {
     .sort((a, b) => a.near - b.near);
   const previewPlan = opt ? planCall(sized, ltp, last.day, last.time, vol, 40 * frame.scale, 80 * frame.scale, opt, side === "down" ? "PE" : "CE") : null;
   const previewRight = "CE/PE";
-  const preview = previewPlan
-    ? `If one triggers: ${Math.min(sized.maxLots, Math.floor(sized.capital / (previewPlan.premium * sized.lotSize)))} × ${previewPlan.strike} ${previewRight} (${fmtDate(previewPlan.expiry).replace(/ \d{2,4}$/, "")}) at ≈ ₹${previewPlan.premium.toFixed(0)}`
-    : null;
   // Project to the end of the current session, or through the whole next one once today is over; daily and weekly: two holds ahead.
   const future = frame.intraday ? Math.max(1, (sessionDone ? frame.perDay : candlesLeft(frame, last.time)) - (formingBar ? 1 : 0)) : 2 * frame.maxHold;
   const shown = items.filter((it) => (it.auto ? show[it.key] : show.drawn));
@@ -687,20 +673,25 @@ export default function NiftyChannels() {
               </div>
             </div>
             {shownView === "today" ? (
-              <PlanPanel today={sessionDone && today ? { ...today, open: null, blocked: null } : today} dayLabel={sessionDone ? fmtDate(last.day).replace(/ \d{2,4}$/, "") : "Today"} nextSession={sessionDone} ltp={ltp} forming={formingBar?.time ?? null} labelOf={labelOf} watch={watch} preview={preview} ctx={ctx} priced={priced} openGrade={open ? gradeAt(open.side, open.name, open.entryIndex, open.entry) : null} openWhy={open ? whyOf(open.side, open.name, open.channel, last.day) : undefined} next={nextCalls.map((t) => ({ label: labelOf(t.channel), side: t.side, setup: SETUP_LABEL[t.setup], entry: t.entry, stop: t.stop, t1: t.t1, target: t.target, plan: t.plan, grade: gradeAt(t.side, t.setup, n - 1, t.entry), why: whyOf(t.side, t.setup, t.channel, last.day) }))} />
+              <PlanPanel
+                today={sessionDone && today ? { ...today, open: null, blocked: null } : today}
+                nextSession={sessionDone}
+                ltp={ltp}
+                ctx={ctx}
+                openStrategy={open ? strategyOf(open.name, open.channel) : undefined}
+                next={nextCalls.map((t) => ({ label: labelOf(t.channel), side: t.side, setup: SETUP_LABEL[t.setup], entry: t.entry, stop: t.stop, t1: t.t1, target: t.target, plan: t.plan, strategy: strategyOf(t.setup, t.channel) }))}
+              />
             ) : tomorrow && stats ? (
               <ScenarioPanel
                 day={tomorrow.day}
                 scenarios={tomorrow.scenarios.map((sc) => ({
                   ...sc,
-                  calls: sc.calls.map((t) => ({ ...t, why: whyOf(t.side, t.setup, t.channel, tomorrow.day), grade: bias ? gradeCall({ side: t.side, ...trendFor(tomorrow.day, t.side), price: t.entry, avg: null, volRank, record: scores?.find((x) => x.name === t.setup) ?? null }) : null })),
+                  calls: sc.calls.map((t) => ({ ...t, strategy: strategyOf(t.setup, t.channel) })),
                 }))}
                 stats={stats}
                 pick={gapPick}
                 onPick={setGapPick}
-                lastDay={today ? { label: fmtDate(today.day).replace(/ \d{2,4}$/, ""), trades: today.trades.length, net: today.trades.reduce((a, t) => a + (t.rupees ?? 0), 0) } : null}
                 ctx={tomorrowCtx}
-                priced={priced}
               />
             ) : (
               <div className="muted small">Not enough candles for tomorrow&apos;s plan.</div>
