@@ -17,9 +17,6 @@ export default function NiftyPage() {
           </Link>
           <span className="badge hide-sm">No login needed</span>
           <span className="spacer" />
-          <Link className="btn btn-sm hide-sm" href="/dashboard?demo=1">
-            Try the dashboard
-          </Link>
           <a className="btn btn-sm btn-primary" href="/api/auth/login">
             Login with Zerodha
           </a>

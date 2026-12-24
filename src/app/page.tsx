@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { getSession } from "@/lib/session";
+import LiveNifty from "@/components/LiveNifty";
 
 export default async function Home({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   const { error } = await searchParams;
@@ -11,60 +12,59 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
         <div className="container">
           <span className="brand">TradeLens</span>
           <span className="spacer" />
-          <Link className="btn btn-sm" href="/nifty">
-            Nifty analysis
-          </Link>
           {session ? (
-            <Link className="btn btn-sm" href="/dashboard">
+            <Link className="btn btn-sm btn-primary" href="/dashboard">
               Dashboard
             </Link>
-          ) : null}
+          ) : (
+            <a className="btn btn-sm btn-primary" href="/api/auth/login">
+              Login with Zerodha
+            </a>
+          )}
         </div>
       </header>
-      <main className="container">
-        <section className="hero">
-          {error ? <div className="alert">{error}</div> : null}
-          <h1>See what&apos;s really driving your trading P&amp;L</h1>
-          <p>
-            Log in with your Zerodha account. We read your trades, positions and holdings (we never place orders) and show you
-            win rate, drawdowns, charges, your best and worst setups — and the habits that cost you money.
-          </p>
+      <main className="container home">
+        {error ? <div className="alert">{error}</div> : null}
+        <section className="home-hero">
+          <h1>Nifty option calls from price channels</h1>
+          <p>Live Nifty chart with its channels, and one clear call at a time: buy a CE or buy a PE, with entry, stop and targets.</p>
+          <LiveNifty />
           <div className="actions">
+            <Link className="btn btn-primary btn-lg" href="/nifty?tab=channels">
+              Open Nifty chart
+            </Link>
             {session ? (
-              <Link className="btn btn-primary btn-lg" href="/dashboard">
+              <Link className="btn btn-lg" href="/dashboard">
                 Continue as {session.userName}
               </Link>
             ) : (
-              <a className="btn btn-primary btn-lg" href="/api/auth/login">
-                Login with Zerodha Kite
+              <a className="btn btn-lg" href="/api/auth/login">
+                Login with Zerodha
               </a>
             )}
-            <Link className="btn btn-lg" href="/dashboard?demo=1">
-              Try with sample data
-            </Link>
-            <Link className="btn btn-lg" href="/nifty">
-              Nifty analysis (no login)
-            </Link>
           </div>
         </section>
-        <section className="features">
-          <Feature title="Trade-level P&L" text="Every buy and sell matched FIFO into round trips, with estimated brokerage, STT and fees." />
-          <Feature title="Equity curve & drawdown" text="Daily cumulative P&L, worst peak-to-trough drop, streaks and green-day ratio." />
-          <Feature title="Where you win and lose" text="Break P&L down by symbol, segment, intraday vs positional, weekday and holding period." />
-          <Feature title="Plain-language insights" text="Holding losers too long? Overtrading on busy days? Charges eating profits? We call it out." />
-          <Feature title="Live account view" text="Holdings, open positions, funds and today's orders — straight from Kite." />
-          <Feature title="Private by design" text="We only read data and never place orders. Uploaded tradebooks are analysed in your browser and never stored on our servers." />
+
+        <section className="home-cards">
+          <Tile href="/nifty?tab=channels" title="Nifty & its 50 stocks" tag="No login" text="Channels on 5-min to weekly charts, today's call and tomorrow's plan." />
+          <Tile href="/dashboard" title="Signals" tag="Zerodha" text="Scan all 50 Nifty stocks for CE / PE setups, with real Kite premiums." />
+          <Tile href="/dashboard" title="Your trades & P&L" tag="Zerodha" text="Win rate, charges and drawdowns from your Zerodha trades." />
         </section>
+
+        <p className="muted small home-foot">Read-only: TradeLens never places orders. Calls are rules, not investment advice.</p>
       </main>
     </>
   );
 }
 
-function Feature({ title, text }: { title: string; text: string }) {
+function Tile({ href, title, tag, text }: { href: string; title: string; tag: string; text: string }) {
   return (
-    <div className="card">
-      <h2 style={{ marginBottom: 6 }}>{title}</h2>
-      <div className="muted">{text}</div>
-    </div>
+    <Link href={href} className="card home-tile">
+      <div className="live-card-top">
+        <h2>{title}</h2>
+        <span className="badge">{tag}</span>
+      </div>
+      <div className="muted small">{text}</div>
+    </Link>
   );
 }

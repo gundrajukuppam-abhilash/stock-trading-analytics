@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { withTick } from "@/lib/stream";
-import { fmtDate } from "@/lib/format";
+import { marketOpen } from "@/lib/market-hours";
+import { fmtDate, pct } from "@/lib/format";
 import {
   backtest,
   type Bar15,
@@ -77,8 +78,9 @@ export interface Item {
 
 const STORE = "tl_nifty_channels";
 const OLD_STORE = "tl_nifty_channel";
-const REFRESH_MS = 60 * 1000;
-const STREAM_MS = 3 * 1000;
+/** While the market is open: candles every 15 seconds, the live price every 2 seconds. */
+const REFRESH_MS = 15 * 1000;
+const STREAM_MS = 2 * 1000;
 /** Short chart tags for the trade markers: CE setups MB / BR, PE setups MD / TR. */
 const MARK: Record<SetupName, string> = {
   "MIDDLE BREAK UP": "MB",
@@ -93,13 +95,6 @@ const MARK: Record<SetupName, string> = {
 
 const fmt = px;
 const nowSec = () => Math.floor(Date.now() / 1000);
-
-function marketOpen(): boolean {
-  const ist = new Date(Date.now() + 19800 * 1000);
-  const d = ist.getUTCDay();
-  const hm = ist.toISOString().slice(11, 16);
-  return d >= 1 && d <= 5 && hm >= "09:15" && hm <= "15:30";
-}
 
 /** Channels you drew are kept per chart; Nifty 15-min keeps its original key. */
 const storeKey = (sym: string, tf: FrameId) => (sym === NIFTY.code && tf === "15m" ? STORE : `${STORE}:${sym}:${tf}`);
@@ -134,8 +129,11 @@ export default function NiftyChannels() {
   const [lotSizes, setLotSizes] = useState<Record<string, number>>({});
   const [raw, setRaw] = useState<Bar15[] | null>(null);
   /** Latest traded price, streamed every few seconds while the market is open. */
-  const [tick, setTick] = useState<{ price: number; at: number; source: string } | null>(null);
+  const [tick, setTick] = useState<{ price: number; at: number; source: string; prevClose: number | null } | null>(null);
   const loadRef = useRef<(() => void) | null>(null);
+  /** A Refresh in progress, and when prices last arrived (ms). */
+  const [busy, setBusy] = useState(false);
+  const [updated, setUpdated] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [vix, setVix] = useState<number | null>(null);
   const [volRank, setVolRank] = useState<number | null>(null);
@@ -183,10 +181,11 @@ export default function NiftyChannels() {
     let live = true;
     setRaw(null);
     setTick(null);
+    setUpdated(null);
     setError(null);
     const what = `${symbol} ${TF_LABEL[tf].toLowerCase()} prices`;
-    const load = () =>
-      fetch(`/api/market/candles?symbol=${encodeURIComponent(symbol)}&tf=${tf}`)
+    const load = (fresh = false) =>
+      fetch(`/api/market/candles?symbol=${encodeURIComponent(symbol)}&tf=${tf}${fresh ? "&fresh=1" : ""}`, fresh ? { cache: "no-store" } : undefined)
         .then(async (res) => {
           const json = await res.json();
           if (!res.ok) throw new Error(json.error ?? `Could not load ${what}`);
@@ -195,6 +194,7 @@ export default function NiftyChannels() {
             setVix(json.vol ?? null);
             setVolRank(json.volRank ?? null);
             setNow(nowSec());
+            setUpdated(Date.now());
             setError(null);
           }
         })
@@ -203,27 +203,44 @@ export default function NiftyChannels() {
     const stream = () =>
       fetch(`/api/market/ltp?symbol=${encodeURIComponent(symbol)}`, { cache: "no-store" })
         .then((r) => (r.ok ? r.json() : null))
-        .then((j) => live && j?.ltp && setTick({ price: j.ltp, at: j.at ?? nowSec(), source: j.source }))
+        .then((j) => {
+          if (!live || !j?.ltp) return;
+          setTick({ price: j.ltp, at: j.at ?? nowSec(), source: j.source, prevClose: j.prevClose ?? null });
+          setUpdated(Date.now());
+        })
         .catch(() => undefined);
+    // Refresh button: skips every cache, so it always brings the newest candles.
     loadRef.current = () => {
-      load();
-      stream();
+      setBusy(true);
       setNow(nowSec());
+      Promise.all([load(true), stream()]).finally(() => live && setBusy(false));
     };
     load();
     if (marketOpen()) stream();
-    // While the market is open: candles every minute, the live price every 3 seconds (while the tab is visible).
-    const id = setInterval(() => marketOpen() && load(), REFRESH_MS);
+    const visible = () => document.visibilityState === "visible";
+    // While the market is open and the page is on screen: fresh candles every 15 s, the live price every 2 s.
+    const id = setInterval(() => marketOpen() && visible() && load(), REFRESH_MS);
     const ticker = setInterval(() => {
       if (!marketOpen()) return;
       setNow(nowSec());
-      if (document.visibilityState === "visible") stream();
+      if (visible()) stream();
     }, STREAM_MS);
+    // Phones pause timers in the background: catch up at once when the page comes back.
+    const wake = () => {
+      if (!visible()) return;
+      load();
+      if (marketOpen()) stream();
+      setNow(nowSec());
+    };
+    document.addEventListener("visibilitychange", wake);
+    window.addEventListener("pageshow", wake);
     return () => {
       live = false;
       loadRef.current = null;
       clearInterval(id);
       clearInterval(ticker);
+      document.removeEventListener("visibilitychange", wake);
+      window.removeEventListener("pageshow", wake);
     };
   }, [symbol, tf]);
 
@@ -539,115 +556,91 @@ export default function NiftyChannels() {
     if (ch) saveDrawn([...drawn, ch]);
   };
 
+  // Change vs the official previous close (from the live feed) when it's known, else the candles' own.
+  const prevClose = tick?.prevClose && last.day === istParts(tick.at).day ? tick.prevClose : frame.intraday ? ([...bars].reverse().find((b) => b.day < last.day)?.close ?? null) : (bars[n - 2]?.close ?? null);
+  const change = prevClose ? ltp - prevClose : null;
+  const isOpen = marketOpen();
+  const asOf = updated ? new Date(updated + 19800 * 1000).toISOString().slice(11, 19) : null;
+
   return (
     <div className="stack">
-      {picker}
       <div className="card">
-        <div className="card-head" style={{ flexWrap: "wrap", gap: 8 }}>
-          <div>
-            <h2 style={{ margin: 0 }}>
-              {isNifty ? "Nifty 50" : sym.code} · {frame.label} channels
+        <ChartPicker symbol={symbol} tf={tf} onChange={choose} bare />
+        {/* Price, live status and Refresh first: the one place to look. */}
+        <div className="live-bar">
+          <div style={{ minWidth: 0 }}>
+            <div className="small muted">
+              {isNifty ? "NIFTY 50" : `${sym.code} · ${sym.name}`} · {frame.label}
               <Info label="How these channels are drawn">
-                Three channels are drawn by fixed rules, with no hand-picking: <strong>rising</strong> (through swing lows),{" "}
-                <strong>falling</strong> (through swing highs) and a short <strong>{AUTO.intraday.label.toLowerCase()}</strong> one. Each has a
-                dashed middle line. The setups are: a bounce off the bottom line (bottom rejection) and a close back above the middle line
-                (middle-line break up) for calls; the mirror images for puts. On the day&apos;s own levels: a <strong>failed breakdown</strong> (price
-                trades below yesterday&apos;s low, then a green candle closes back above it) for calls, a <strong>failed breakout</strong> above
-                yesterday&apos;s high for puts, and the first close beyond the <strong>opening range</strong> (first 15 minutes, until 11:30; on a
-                gap day this decides gap-and-go or gap-fill). Calls are skipped when time decay would eat the move to T1, or after 13:30 with
-                expiry about a session away. Each call gets a grade: <strong>A</strong> when at most one check disagrees (daily trend, weekly
-                trend, side of the day&apos;s average price, IV rank above 70, the setup&apos;s recent record), <strong>B</strong> with two,
-                <strong> C</strong> with more. Alerts go out for A and B. The day&apos;s side comes from the <strong>1-hour, daily and weekly channels</strong> (broad and inner): each
-                votes +1, −1 or 0 from its direction and where price sits in it; a total of +2 or more is a positive day (CE calls
-                only), −2 or less a negative day (PE only), anything else flat (no call).
-                {frame.scale !== 1 && (
-                  <>
-                    {" "}
-                    The rules were written for Nifty on 15-min candles, in index points. Here every point distance is scaled by ×
-                    {frame.scale.toFixed(frame.scale < 1 ? 3 : 2)} — this chart&apos;s typical candle against Nifty&apos;s 15-min one — so a 15-point
-                    &quot;touch&quot; becomes {px(15 * frame.scale, last.close)}. These scaled rules haven&apos;t been tested outside this page.
-                  </>
-                )}
-              </Info>
-            </h2>
-            <div className="muted small">
-              {sym.name} · last completed candle {when(last)} · close {fmt(last.close)}
-              {formingBar ? ` · live ${fmt(ltp)} (${frame.intraday ? `${formingBar.time} ` : ""}candle forming)` : ""}
-              {marketOpen() ? " · updates every minute" : " · market closed"}
+                              Three channels are drawn by fixed rules, with no hand-picking: <strong>rising</strong> (through swing lows),{" "}
+                              <strong>falling</strong> (through swing highs) and a short <strong>{AUTO.intraday.label.toLowerCase()}</strong> one. Each has a
+                              dashed middle line. The setups are: a bounce off the bottom line (bottom rejection) and a close back above the middle line
+                              (middle-line break up) for calls; the mirror images for puts. On the day&apos;s own levels: a <strong>failed breakdown</strong> (price
+                              trades below yesterday&apos;s low, then a green candle closes back above it) for calls, a <strong>failed breakout</strong> above
+                              yesterday&apos;s high for puts, and the first close beyond the <strong>opening range</strong> (first 15 minutes, until 11:30; on a
+                              gap day this decides gap-and-go or gap-fill). Calls are skipped when time decay would eat the move to T1, or after 13:30 with
+                              expiry about a session away. Each call gets a grade: <strong>A</strong> when at most one check disagrees (daily trend, weekly
+                              trend, side of the day&apos;s average price, IV rank above 70, the setup&apos;s recent record), <strong>B</strong> with two,
+                              <strong> C</strong> with more. Alerts go out for A and B. The day&apos;s side comes from the <strong>1-hour, daily and weekly channels</strong> (broad and inner): each
+                              votes +1, −1 or 0 from its direction and where price sits in it; a total of +2 or more is a positive day (CE calls
+                              only), −2 or less a negative day (PE only), anything else flat (no call).
+                              {frame.scale !== 1 && (
+                                <>
+                                  {" "}
+                                  The rules were written for Nifty on 15-min candles, in index points. Here every point distance is scaled by ×
+                                  {frame.scale.toFixed(frame.scale < 1 ? 3 : 2)} — this chart&apos;s typical candle against Nifty&apos;s 15-min one — so a 15-point
+                                  &quot;touch&quot; becomes {px(15 * frame.scale, last.close)}. These scaled rules haven&apos;t been tested outside this page.
+                                </>
+                              )}
+                            </Info>
+            </div>
+            <div className="live-price">
+              <strong>{fmt(ltp)}</strong>
+              {change !== null && prevClose && (
+                <span className={change >= 0 ? "pos" : "neg"}>
+                  {change >= 0 ? "+" : "−"}
+                  {fmt(Math.abs(change))} ({change >= 0 ? "+" : "−"}
+                  {pct(Math.abs(change) / prevClose, 2)})
+                </span>
+              )}
             </div>
           </div>
-          <div className="filters" style={{ margin: 0 }}>
-            <select value={sessions} onChange={(e) => setSessions(Number(e.target.value))} aria-label="Sessions shown">
-              {SPANS[tf].map((s) => (
-                <option key={s} value={s}>
-                  {s} {frame.intraday ? (s === 1 ? "session" : "sessions") : frame.id === "1wk" ? "weeks" : "days"}
-                </option>
-              ))}
-            </select>
-            {AUTO_KEYS.map((k) => (
-              <label key={k} className="check small">
-                <input type="checkbox" checked={show[k]} onChange={(e) => setShow({ ...show, [k]: e.target.checked })} />{" "}
-                <span style={{ color: AUTO[k].color }}>━</span> {AUTO[k].label}
-              </label>
-            ))}
-            {drawn.length > 0 && (
-              <label className="check small">
-                <input type="checkbox" checked={show.drawn} onChange={(e) => setShow({ ...show, drawn: e.target.checked })} />{" "}
-                <span style={{ color: "var(--series-2)" }}>━</span> Yours
-              </label>
-            )}
+          <div className="live-side">
+            <button className="btn btn-primary refresh-btn" onClick={() => loadRef.current?.()} disabled={busy} aria-label="Refresh prices and calls">
+              <span className={busy ? "spin" : undefined} aria-hidden>
+                ↻
+              </span>{" "}
+              {busy ? "Refreshing" : "Refresh"}
+            </button>
+            <span
+              className="small muted"
+              title={tick?.source === "kite" ? "Live price from Kite every 2 seconds" : "Live price every 2 seconds (log in to Zerodha for exchange-real-time prices)"}
+            >
+              {isOpen ? (
+                <>
+                  <i className="live-dot" aria-hidden /> Live{tick?.source === "kite" ? " · Kite" : ""}
+                  {asOf ? ` · ${asOf}` : ""}
+                </>
+              ) : (
+                "Market closed"
+              )}
+            </span>
           </div>
         </div>
 
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 8 }}>
-          {taps ? (
-            <>
-              <span className="status" style={{ borderColor: "var(--series-2)" }}>
-                <span aria-hidden style={{ color: "var(--series-2)" }}>
-                  ✎
-                </span>
-                {taps.length + 1}/3 · {TAP_HINT[taps.length]}
+        {taps && (
+          <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8 }}>
+            <span className="status" style={{ borderColor: "var(--series-2)" }}>
+              <span aria-hidden style={{ color: "var(--series-2)" }}>
+                ✎
               </span>
-              <button className="btn btn-sm" onClick={() => setTaps(null)}>
-                Cancel
-              </button>
-            </>
-          ) : (
-            <>
-              <button className="btn btn-sm btn-primary" onClick={() => (setTaps([]), setTyping(false))}>
-                ✎ Draw a channel on the chart
-              </button>
-              <button className="btn btn-sm" onClick={() => setTyping(!typing)}>
-                Type exact points
-              </button>
-              {frame.intraday && <AlertButton {...alerts} />}
-            </>
-          )}
-          {drawn.map((d, j) => (
-            <span key={j} className="badge" style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
-              <span style={{ color: "var(--series-2)" }}>━</span>
-              {drawn.length > 1 ? `Yours ${j + 1}` : "Yours"}: {d.line} line {fmt(d.p1)} → {fmt(d.p2)}, width {fmt(d.width)}
-              <button className="btn btn-sm" style={{ padding: "0 6px", height: 20 }} aria-label={`Delete channel ${j + 1}`} onClick={() => saveDrawn(drawn.filter((_, q) => q !== j))}>
-                ✕
-              </button>
+              {taps.length + 1}/3 · {TAP_HINT[taps.length]}
             </span>
-          ))}
-        </div>
-        <TradeSettingsBar
-          s={sized}
-          onChange={changeSettings}
-          strikeLabel={open?.plan ? `(${open.plan.strike} ${open.plan.right} you hold)` : previewPlan ? `(${previewPlan.strike} ${previewRight})` : ""}
-          estimate={previewPlan && !trader.premiumOverride ? previewPlan.premium : null}
-          lotLabel={isNifty ? "Nifty lot size (check NSE's current one)" : `${sym.code} lot size (check NSE's current one)`}
-          note={
-            !frame.intraday
-              ? "Calls are sized for intraday trades only — on daily and weekly holds an option loses value to time decay, so this chart shows price levels."
-              : !isNifty && !sized.lotSize
-                ? `Set ${sym.code}'s lot size under Edit limits to size calls (stock options are monthly).`
-                : undefined
-          }
-        />
-        {typing && !taps && <ManualForm bars={bars} frame={frame} onSave={(v) => (saveDrawn([...drawn, v]), setTyping(false))} />}
+            <button className="btn btn-sm" onClick={() => setTaps(null)}>
+              Cancel
+            </button>
+          </div>
+        )}
 
         <CandleChart
           bars={visible.map((b) => ({ key: String(b.t), date: b.day, end: b.day, open: b.open, high: b.high, low: b.low, close: b.close }))}
@@ -683,7 +676,7 @@ export default function NiftyChannels() {
         />
         {frame.intraday && (
           // Today's running session or tomorrow's plan, under the chart.
-          <div style={{ marginTop: 8, maxWidth: 460 }}>
+          <div style={{ marginTop: 10, maxWidth: 460 }}>
             <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 6 }}>
               <div className="seg" role="tablist" aria-label="Call panel" style={{ display: "inline-flex" }}>
                 {(["today", "tomorrow"] as const).map((v) => (
@@ -692,15 +685,6 @@ export default function NiftyChannels() {
                   </button>
                 ))}
               </div>
-              <button className="btn btn-sm" onClick={() => loadRef.current?.()} aria-label="Refresh prices and calls">
-                ↻ Refresh
-              </button>
-              {tick && marketOpen() && (
-                <span className="small muted" title={tick.source === "kite" ? "Live price from Kite every 3 seconds" : "Live price from Yahoo every 3 seconds (can lag; log in to Zerodha for real time)"}>
-                  <span style={{ color: "var(--profit)" }}>●</span> Live {px(tick.price)}
-                  {tick.source === "kite" ? " · Kite" : ""}
-                </span>
-              )}
             </div>
             {shownView === "today" ? (
               <PlanPanel today={sessionDone && today ? { ...today, open: null, blocked: null } : today} dayLabel={sessionDone ? fmtDate(last.day).replace(/ \d{2,4}$/, "") : "Today"} nextSession={sessionDone} ltp={ltp} forming={formingBar?.time ?? null} labelOf={labelOf} watch={watch} preview={preview} ctx={ctx} priced={priced} openGrade={open ? gradeAt(open.side, open.name, open.entryIndex, open.entry) : null} openWhy={open ? whyOf(open.side, open.name, open.channel, last.day) : undefined} next={nextCalls.map((t) => ({ label: labelOf(t.channel), side: t.side, setup: SETUP_LABEL[t.setup], entry: t.entry, stop: t.stop, t1: t.t1, target: t.target, plan: t.plan, grade: gradeAt(t.side, t.setup, n - 1, t.entry), why: whyOf(t.side, t.setup, t.channel, last.day) }))} />
@@ -749,6 +733,63 @@ export default function NiftyChannels() {
             </Info>
           </span>
         </div>
+        <details className="chart-settings">
+          <summary>Chart settings</summary>
+          <div className="filters" style={{ margin: "8px 0" }}>
+            <select value={sessions} onChange={(e) => setSessions(Number(e.target.value))} aria-label="Sessions shown">
+              {SPANS[tf].map((x) => (
+                <option key={x} value={x}>
+                  {x} {frame.intraday ? (x === 1 ? "session" : "sessions") : frame.id === "1wk" ? "weeks" : "days"}
+                </option>
+              ))}
+            </select>
+            {AUTO_KEYS.map((k) => (
+              <label key={k} className="check small">
+                <input type="checkbox" checked={show[k]} onChange={(e) => setShow({ ...show, [k]: e.target.checked })} />{" "}
+                <span style={{ color: AUTO[k].color }}>━</span> {AUTO[k].label}
+              </label>
+            ))}
+            {drawn.length > 0 && (
+              <label className="check small">
+                <input type="checkbox" checked={show.drawn} onChange={(e) => setShow({ ...show, drawn: e.target.checked })} />{" "}
+                <span style={{ color: "var(--series-2)" }}>━</span> Yours
+              </label>
+            )}
+          </div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 8 }}>
+            <button className="btn btn-sm" onClick={() => (setTaps([]), setTyping(false), window.scrollTo({ top: 0, behavior: "smooth" }))}>
+              ✎ Draw a channel
+            </button>
+            <button className="btn btn-sm" onClick={() => setTyping(!typing)}>
+              Type exact points
+            </button>
+            {frame.intraday && <AlertButton {...alerts} />}
+            {drawn.map((d, j) => (
+              <span key={j} className="badge" style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+                <span style={{ color: "var(--series-2)" }}>━</span>
+                {drawn.length > 1 ? `Yours ${j + 1}` : "Yours"}: {d.line} line {fmt(d.p1)} → {fmt(d.p2)}, width {fmt(d.width)}
+                <button className="btn btn-sm" style={{ padding: "0 6px", height: 20 }} aria-label={`Delete channel ${j + 1}`} onClick={() => saveDrawn(drawn.filter((_, q) => q !== j))}>
+                  ✕
+                </button>
+              </span>
+            ))}
+          </div>
+          {typing && !taps && <ManualForm bars={bars} frame={frame} onSave={(v) => (saveDrawn([...drawn, v]), setTyping(false))} />}
+          <TradeSettingsBar
+            s={sized}
+            onChange={changeSettings}
+            strikeLabel={open?.plan ? `(${open.plan.strike} ${open.plan.right} you hold)` : previewPlan ? `(${previewPlan.strike} ${previewRight})` : ""}
+            estimate={previewPlan && !trader.premiumOverride ? previewPlan.premium : null}
+            lotLabel={isNifty ? "Nifty lot size (check NSE's current one)" : `${sym.code} lot size (check NSE's current one)`}
+            note={
+              !frame.intraday
+                ? "Calls are sized for intraday trades only — on daily and weekly holds an option loses value to time decay, so this chart shows price levels."
+                : !isNifty && !sized.lotSize
+                  ? `Set ${sym.code}'s lot size under Edit limits to size calls (stock options are monthly).`
+                  : undefined
+            }
+          />
+        </details>
         {brokenDrawn > 0 && <div className="muted small" style={{ marginTop: 6 }}>A channel you drew starts before this data — draw it again.</div>}
         {frame.intraday && scores && <Scorecard scores={scores} sessions={days.length - 1} />}
       </div>
@@ -806,11 +847,11 @@ function Scorecard({ scores, sessions }: { scores: SetupScore[]; sessions: numbe
 }
 
 /** Which chart: the Nifty 50 index or one of its stocks, and the candle size. */
-function ChartPicker({ symbol, tf, onChange }: { symbol: string; tf: FrameId; onChange: (v: { symbol: string; tf: FrameId }) => void }) {
+function ChartPicker({ symbol, tf, onChange, bare }: { symbol: string; tf: FrameId; onChange: (v: { symbol: string; tf: FrameId }) => void; bare?: boolean }) {
   return (
-    <div className="card" style={{ padding: "10px 14px" }}>
+    <div className={bare ? undefined : "card"} style={bare ? { marginBottom: 12 } : { padding: "10px 14px" }}>
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
-        <select value={symbol} onChange={(e) => onChange({ symbol: e.target.value, tf })} aria-label="Chart" style={{ minWidth: 200 }}>
+        <select value={symbol} onChange={(e) => onChange({ symbol: e.target.value, tf })} aria-label="Chart" style={{ minWidth: 200, flex: "1 1 200px" }}>
           <optgroup label="Index">
             <option value={NIFTY.code}>NIFTY 50 (index)</option>
           </optgroup>
@@ -822,19 +863,19 @@ function ChartPicker({ symbol, tf, onChange }: { symbol: string; tf: FrameId; on
             ))}
           </optgroup>
         </select>
-        <div className="seg" role="tablist" aria-label="Candle size">
-          {FRAME_IDS.map((id) => (
-            <button key={id} role="tab" aria-selected={tf === id} onClick={() => onChange({ symbol, tf: id })}>
-              {TF_LABEL[id]}
-            </button>
-          ))}
-        </div>
         <Info label="About charts and timeframes">
           Pick the Nifty 50 index or any of its 50 stocks (the list is as of late 2025; the index changes twice a year), and the candle size.
           5-min and 15-min charts have about 60 sessions of history, 1-hour about 2 years, daily and weekly from the 1990s. On 5-min to 1-hour
           charts trades are closed the same day; on daily and weekly ones a trade is held up to 5 days or 4 weeks, and calls aren&apos;t sized
           because their premium decays over that time.
         </Info>
+        <div className="seg tf-seg" role="tablist" aria-label="Candle size">
+          {FRAME_IDS.map((id) => (
+            <button key={id} role="tab" aria-selected={tf === id} onClick={() => onChange({ symbol, tf: id })}>
+              {TF_LABEL[id]}
+            </button>
+          ))}
+        </div>
       </div>
     </div>
   );

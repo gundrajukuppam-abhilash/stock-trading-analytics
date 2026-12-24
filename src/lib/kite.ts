@@ -76,6 +76,12 @@ export const kite = {
       `/quote/ltp?${instruments.map((i) => `i=${encodeURIComponent(i)}`).join("&")}`,
       { accessToken: t },
     ),
+  /** Last price with today's OHLC; `ohlc.close` is the previous session's close. */
+  ohlc: (t: string, instruments: string[]) =>
+    call<Record<string, { instrument_token: number; last_price: number; ohlc: { open: number; high: number; low: number; close: number } }>>(
+      `/quote/ohlc?${instruments.map((i) => `i=${encodeURIComponent(i)}`).join("&")}`,
+      { accessToken: t },
+    ),
   /** OHLCV candles. from/to are "YYYY-MM-DD HH:MM:SS" (IST). Needs historical-data access on the Kite app. */
   historical: (t: string, token: number, interval: string, from: string, to: string) =>
     call<{ candles: [string, number, number, number, number, number][] }>(

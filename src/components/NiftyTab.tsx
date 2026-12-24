@@ -46,10 +46,33 @@ const SECTIONS: [Section, string][] = [
   ["channels", "Channels · stocks"],
 ];
 
+const SECTION_STORE = "tl_nifty_section";
+
 export default function NiftyTab() {
   const [bars, setBars] = useState<DailyBar[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [section, setSection] = useState<Section>("moves");
+  const [section, setSectionState] = useState<Section>("moves");
+  // Opens where you left off; a link can ask for a section with ?tab=channels or ?tab=moves.
+  const setSection = (v: Section) => {
+    setSectionState(v);
+    try {
+      localStorage.setItem(SECTION_STORE, v);
+    } catch {
+      /* private mode */
+    }
+  };
+  useEffect(() => {
+    const asked = new URLSearchParams(location.search).get("tab");
+    const saved = (() => {
+      try {
+        return localStorage.getItem(SECTION_STORE);
+      } catch {
+        return null;
+      }
+    })();
+    const pick = SECTIONS.find(([k]) => k === asked)?.[0] ?? SECTIONS.find(([k]) => k === saved)?.[0];
+    if (pick) setSectionState(pick);
+  }, []);
 
   useEffect(() => {
     let live = true;
