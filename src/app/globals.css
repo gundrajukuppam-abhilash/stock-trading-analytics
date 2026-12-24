@@ -266,3 +266,15 @@ tr.is-selected { background: color-mix(in srgb, var(--accent) 10%, transparent);
 .call-kv > div { display: grid; grid-template-columns: 6.8em 1fr; gap: 8px; align-items: baseline; }
 .call-kv dt { color: var(--text-2); font-size: 12px; }
 .call-kv dd { margin: 0; font-variant-numeric: tabular-nums; }
+
+/* ---- signal strategies ---- */
+.rule-editor { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 12px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); }
+.rule-editor > label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.rule-editor > input, .rule-editor > label input {
+  height: 34px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); padding: 0 8px; font: inherit; min-width: 0;
+}
+.rule-editor > label input { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+.rule-editor .filters { margin-bottom: 0; }
+.rule-editor details p { margin: 6px 0 0; }
+.rule-view { display: flex; flex-direction: column; gap: 2px; margin: -4px 0 8px; }
+.rule-view code, .rule-editor code { font-size: 12px; word-break: break-word; }

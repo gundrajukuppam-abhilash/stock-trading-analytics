@@ -1,5 +1,6 @@
 import { type Candle, istTime } from "./candles";
 import { istDate } from "./instruments";
+import { type RuleStrategy, simulateRules } from "./rule-strategy";
 import { type AlgoTrade, type Bias, type DayContext, type StrategyConfig, contextLookup, simulate } from "./strategy";
 
 /**
@@ -65,7 +66,7 @@ export function scanSymbol(
   daily: Candle[],
   m15: Candle[],
   cfg: StrategyConfig,
-  mode: EntryMode,
+  mode: EntryMode | RuleStrategy,
   now = new Date(),
 ): ScanResult | null {
   if (!m15.length || !daily.length) return null;
@@ -76,11 +77,16 @@ export function scanSymbol(
   const today = istDate(now.toISOString());
   const live = sessionDate === today && marketIsOpen(now) && istTime(lastCandle.time) < MARKET_CLOSE;
 
-  const modes: StrategyConfig["entry"][] =
-    mode === "all" ? ["pdhl_breakout", "inside_bar", "pdhl_trap", "orb"] : mode === "both" ? ["pdhl_breakout", "inside_bar"] : [mode];
-  const trades = modes
-    .flatMap((entry) => simulate(symbol, sortedDaily, sortedM15, { ...cfg, entry }, { liveDate: live ? sessionDate : undefined }))
-    .sort((a, b) => a.entryTime.localeCompare(b.entryTime));
+  const liveDate = live ? sessionDate : undefined;
+  let trades: AlgoTrade[];
+  if (typeof mode === "object") trades = simulateRules(symbol, sortedDaily, sortedM15, mode, cfg, { liveDate });
+  else {
+    const modes: StrategyConfig["entry"][] =
+      mode === "all" ? ["pdhl_breakout", "inside_bar", "pdhl_trap", "orb"] : mode === "both" ? ["pdhl_breakout", "inside_bar"] : [mode];
+    trades = modes
+      .flatMap((entry) => simulate(symbol, sortedDaily, sortedM15, { ...cfg, entry }, { liveDate }))
+      .sort((a, b) => a.entryTime.localeCompare(b.entryTime));
+  }
 
   const lookup = contextLookup(sortedDaily);
   const contextFor = live ? "today" : "next";
