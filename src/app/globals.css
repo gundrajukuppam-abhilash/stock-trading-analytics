@@ -257,3 +257,12 @@ tr.is-selected { background: color-mix(in srgb, var(--accent) 10%, transparent);
   .home-hero h1 { font-size: 26px; }
   .home-hero .actions .btn { flex: 1 1 100%; justify-content: center; }
 }
+
+/* Today / Tomorrow call card */
+.call-action { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.call-action strong { font-size: 18px; letter-spacing: 0.02em; }
+.call-action span { font-size: 12px; }
+.call-kv { display: grid; gap: 3px; margin: 0; }
+.call-kv > div { display: grid; grid-template-columns: 6.8em 1fr; gap: 8px; align-items: baseline; }
+.call-kv dt { color: var(--text-2); font-size: 12px; }
+.call-kv dd { margin: 0; font-variant-numeric: tabular-nums; }
