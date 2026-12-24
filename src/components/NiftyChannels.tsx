@@ -35,12 +35,12 @@ import {
 } from "@/lib/nifty-channels";
 import { avgDailyRange, type ChannelSource, LEVELS_KEY, PLAN_SETUPS, playSessions, trendSide } from "@/lib/nifty-plan";
 import { dayBias, type GradeResult, gradeCall, scorecard, type SetupScore, sessionAverage } from "@/lib/signal-grade";
-import { AlertButton, useAlerts } from "./alerts";
-import { dayLean, type HigherFrame, type LeanRead, leanSide } from "@/lib/day-lean";
-import { impliedVol, monthlyExpiry, nextExpiry, NIFTY_OPTIONS, type OptionSpec, planCall, stockStrikeStep, yearsTo } from "@/lib/nifty-options";
+import { useAlerts } from "./alerts";
+import { dayLean, type HigherFrame, intradayTrend, type LeanRead, leanSide, withToday } from "@/lib/day-lean";
+import { impliedVol, monthlyExpiry, nextExpiry, NIFTY_OPTIONS, type OptionSpec, stockStrikeStep, yearsTo } from "@/lib/nifty-options";
 import { bothCalls, type GapKind, gapStats, nextSession, type ScenarioTrade, tomorrowPlan } from "@/lib/nifty-scenarios";
 import { NIFTY, NIFTY50_STOCKS, symbolOf } from "@/lib/symbols";
-import { type PanelCtx, PlanPanel, ScenarioPanel, TradeSettingsBar, useTraderSettings } from "./CallPlanCard";
+import { type PanelCtx, PlanPanel, ScenarioPanel, useTraderSettings } from "./CallPlanCard";
 import CandleChart, { type ChannelDraw } from "./CandleChart";
 import Info from "./Info";
 
@@ -62,7 +62,6 @@ function autoFor(f: Frame): AutoSet {
 
 const TF_LABEL: Record<FrameId, string> = { "5m": "5 min", "15m": "15 min", "1h": "1 hour", "1d": "Daily", "1wk": "Weekly" };
 /** How much is shown: sessions on intraday charts, candles on daily and weekly ones. */
-const SPANS: Record<FrameId, number[]> = { "5m": [1, 2, 3, 5, 10], "15m": [3, 5, 10, 15, 20], "1h": [5, 10, 20, 40, 60], "1d": [60, 120, 250, 500], "1wk": [52, 104, 260, 520] };
 const DEFAULT_SPAN: Record<FrameId, [number, number]> = { "5m": [2, 1], "15m": [10, 5], "1h": [20, 10], "1d": [120, 60], "1wk": [104, 52] };
 const PICK_STORE = "tl_chart_pick";
 const LOT_STORE = "tl_lot_sizes";
@@ -99,16 +98,6 @@ const nowSec = () => Math.floor(Date.now() / 1000);
 /** Channels you drew are kept per chart; Nifty 15-min keeps its original key. */
 const storeKey = (sym: string, tf: FrameId) => (sym === NIFTY.code && tf === "15m" ? STORE : `${STORE}:${sym}:${tf}`);
 
-function loadDrawn(key: string): ManualChannel[] {
-  try {
-    const list = localStorage.getItem(key);
-    if (list) return JSON.parse(list);
-    const one = key === STORE ? localStorage.getItem(OLD_STORE) : null;
-    return one ? [JSON.parse(one)] : [];
-  } catch {
-    return [];
-  }
-}
 
 function loadJson<T>(key: string, fallback: T): T {
   try {
@@ -140,10 +129,9 @@ export default function NiftyChannels() {
   const alerts = useAlerts();
   const [now, setNow] = useState(nowSec());
   const [sessions, setSessions] = useState(10);
-  const [show, setShow] = useState<Record<string, boolean>>({ rising: true, falling: true, intraday: true, drawn: true });
+  const show: Record<string, boolean> = { rising: true, falling: true, intraday: true, drawn: true };
   const [drawn, setDrawn] = useState<ManualChannel[]>([]);
   const [taps, setTaps] = useState<{ i: number; price: number }[] | null>(null);
-  const [typing, setTyping] = useState(false);
   const [trader, setTrader] = useTraderSettings();
   const [panel, setPanel] = useState(true);
   const [gapPick, setGapPick] = useState<GapKind>("flat");
@@ -160,7 +148,8 @@ export default function NiftyChannels() {
   // A new chart: its own span, drawn channels and live premium.
   useEffect(() => {
     setSessions(DEFAULT_SPAN[tf][phone() ? 1 : 0]);
-    setDrawn(loadDrawn(storeKey(symbol, tf)));
+    // Drawing your own channels was removed from this page; old drawings are no longer shown.
+    setDrawn([]);
     setTaps(null);
   }, [symbol, tf]);
 
@@ -323,13 +312,6 @@ export default function NiftyChannels() {
   }, [higher]);
   // CE or PE: the side the higher-timeframe channels favour for each session (before they load: the Algo bias).
   const trend = useMemo(() => (leanOf ? (day: string) => leanSide(leanOf(day).lean) : bars ? trendSide(bars) : null), [leanOf, bars]);
-  const changeSettings = (v: typeof trader) => {
-    if (isNifty) return setTrader(v);
-    const lots = { ...lotSizes, [symbol]: v.lotSize };
-    setLotSizes(lots);
-    localStorage.setItem(LOT_STORE, JSON.stringify(lots));
-    setTrader({ ...v, lotSize: trader.lotSize });
-  };
 
   const auto = useMemo(() => {
     if (!bars || !enough) return null;
@@ -501,7 +483,10 @@ export default function NiftyChannels() {
   ];
   const rightOf = (t: { side: "up" | "down" }) => (t.side === "up" ? "CE" : "PE");
   const tomorrowLines = (picked?.calls ?? []).flatMap((t) => tradeLines(t, nextX, `t${t.side}`, `Buy ${rightOf(t)}`));
-  const side = trend?.(last.day) ?? null;
+  // Today's own trend counts too: a clear trend day turns a flat higher-timeframe read into a CE or PE day.
+  const todayTrend = frame.intraday && !sessionDone ? intradayTrend(bars, frame, avgDailyRange(bars, last.day), ltp) : null;
+  if (ctx.lean) ctx.lean = withToday(ctx.lean, todayTrend);
+  const side = ctx.lean ? leanSide(ctx.lean.lean) : (trend?.(last.day) ?? null);
   const todayBars = bars.filter((b) => b.day === last.day);
   const todayRange = frame.intraday
     ? { low: Math.min(...todayBars.map((b) => b.low), ltp), high: Math.max(...todayBars.map((b) => b.high), ltp), adr: avgDailyRange(bars, last.day) }
@@ -525,8 +510,6 @@ export default function NiftyChannels() {
         .map((t) => ({ channel: it.key, text: `${SETUP_LABEL[t.name]} — ${t.text.replace(/ Target .*$/, "")}`, near: Math.abs(lineAt(it.ch, n).mid - ltp) })),
     )
     .sort((a, b) => a.near - b.near);
-  const previewPlan = opt ? planCall(sized, ltp, last.day, last.time, vol, 40 * frame.scale, 80 * frame.scale, opt, side === "down" ? "PE" : "CE") : null;
-  const previewRight = "CE/PE";
   // Project to the end of the current session, or through the whole next one once today is over; daily and weekly: two holds ahead.
   const future = frame.intraday ? Math.max(1, (sessionDone ? frame.perDay : candlesLeft(frame, last.time)) - (formingBar ? 1 : 0)) : 2 * frame.maxHold;
   const shown = items.filter((it) => (it.auto ? show[it.key] : show.drawn));
@@ -660,6 +643,18 @@ export default function NiftyChannels() {
           height={460}
           ariaLabel={`${sym.name} ${frame.label} candles with price channels and the call-buy plan`}
         />
+        <div className="legend" style={{ marginTop: 4, flexWrap: "wrap" }}>
+          {shown.map((d) => (
+            <span key={d.key}>
+              <i style={{ background: d.color, height: 3, verticalAlign: 2 }} />
+              {d.label} channel
+            </span>
+          ))}
+          <span>
+            <i style={{ background: "none", borderTop: "2px dashed var(--text-2)", borderRadius: 0, height: 0, verticalAlign: 3 }} />
+            Middle line
+          </span>
+        </div>
         {frame.intraday && (
           // Today's running session or tomorrow's plan, under the chart.
           <div style={{ marginTop: 10, maxWidth: 460 }}>
@@ -698,142 +693,9 @@ export default function NiftyChannels() {
             )}
           </div>
         )}
-        <div className="legend" style={{ marginTop: 6, flexWrap: "wrap" }}>
-          {shown.map((d) => (
-            <span key={d.key}>
-              <i style={{ background: d.color, height: 3, verticalAlign: 2 }} />
-              {d.label} channel
-            </span>
-          ))}
-          <span>
-            <i style={{ background: "none", borderTop: "2px dashed var(--text-2)", borderRadius: 0, height: 0, verticalAlign: 3 }} />
-            Middle line
-          </span>
-          <span>
-            <i style={{ background: "var(--grid)" }} />
-            Projected
-          </span>
-          {frame.intraday && <span>▲ CE · ▼ PE · ✓ ✗ exit</span>}
-          <span>
-            Buy / SL / Target lines
-            <Info label="About the Buy, SL and Target lines">
-              <strong>Buy</strong> is where a setup triggers (a candle close). <strong>SL</strong> (stop loss) is where the trade is wrong — exit
-              there, no exceptions. <strong>T1</strong> is the nearest channel line at least 1× the risk away: book half there and move SL to cost. <strong>T2</strong> is the setup&apos;s own channel line, no more than half a typical day&apos;s range (10-day average high–low) from entry. P&amp;L is the option premium change on your lots, after Zerodha charges. &quot;If hit&quot; lines are the next likely trade from the current
-              price; they only count once a candle closes through the Buy level.
-              {opt && " The ₹ figures are the option premium at each level: from Kite's live prices when you're logged in to Zerodha, otherwise estimated from India VIX."}
-            </Info>
-          </span>
-        </div>
-        <details className="chart-settings">
-          <summary>Chart settings</summary>
-          <div className="filters" style={{ margin: "8px 0" }}>
-            <select value={sessions} onChange={(e) => setSessions(Number(e.target.value))} aria-label="Sessions shown">
-              {SPANS[tf].map((x) => (
-                <option key={x} value={x}>
-                  {x} {frame.intraday ? (x === 1 ? "session" : "sessions") : frame.id === "1wk" ? "weeks" : "days"}
-                </option>
-              ))}
-            </select>
-            {AUTO_KEYS.map((k) => (
-              <label key={k} className="check small">
-                <input type="checkbox" checked={show[k]} onChange={(e) => setShow({ ...show, [k]: e.target.checked })} />{" "}
-                <span style={{ color: AUTO[k].color }}>━</span> {AUTO[k].label}
-              </label>
-            ))}
-            {drawn.length > 0 && (
-              <label className="check small">
-                <input type="checkbox" checked={show.drawn} onChange={(e) => setShow({ ...show, drawn: e.target.checked })} />{" "}
-                <span style={{ color: "var(--series-2)" }}>━</span> Yours
-              </label>
-            )}
-          </div>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 8 }}>
-            <button className="btn btn-sm" onClick={() => (setTaps([]), setTyping(false), window.scrollTo({ top: 0, behavior: "smooth" }))}>
-              ✎ Draw a channel
-            </button>
-            <button className="btn btn-sm" onClick={() => setTyping(!typing)}>
-              Type exact points
-            </button>
-            {frame.intraday && <AlertButton {...alerts} />}
-            {drawn.map((d, j) => (
-              <span key={j} className="badge" style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
-                <span style={{ color: "var(--series-2)" }}>━</span>
-                {drawn.length > 1 ? `Yours ${j + 1}` : "Yours"}: {d.line} line {fmt(d.p1)} → {fmt(d.p2)}, width {fmt(d.width)}
-                <button className="btn btn-sm" style={{ padding: "0 6px", height: 20 }} aria-label={`Delete channel ${j + 1}`} onClick={() => saveDrawn(drawn.filter((_, q) => q !== j))}>
-                  ✕
-                </button>
-              </span>
-            ))}
-          </div>
-          {typing && !taps && <ManualForm bars={bars} frame={frame} onSave={(v) => (saveDrawn([...drawn, v]), setTyping(false))} />}
-          <TradeSettingsBar
-            s={sized}
-            onChange={changeSettings}
-            strikeLabel={open?.plan ? `(${open.plan.strike} ${open.plan.right} you hold)` : previewPlan ? `(${previewPlan.strike} ${previewRight})` : ""}
-            estimate={previewPlan && !trader.premiumOverride ? previewPlan.premium : null}
-            lotLabel={isNifty ? "Nifty lot size (check NSE's current one)" : `${sym.code} lot size (check NSE's current one)`}
-            note={
-              !frame.intraday
-                ? "Calls are sized for intraday trades only — on daily and weekly holds an option loses value to time decay, so this chart shows price levels."
-                : !isNifty && !sized.lotSize
-                  ? `Set ${sym.code}'s lot size under Edit limits to size calls (stock options are monthly).`
-                  : undefined
-            }
-          />
-        </details>
         {brokenDrawn > 0 && <div className="muted small" style={{ marginTop: 6 }}>A channel you drew starts before this data — draw it again.</div>}
-        {frame.intraday && scores && <Scorecard scores={scores} sessions={days.length - 1} />}
       </div>
     </div>
-  );
-}
-
-/** Per-setup record over the loaded sessions, collapsed by default. */
-function Scorecard({ scores, sessions }: { scores: SetupScore[]; sessions: number }) {
-  const rs = (v: number) => `${v < 0 ? "−" : ""}₹${Math.round(Math.abs(v)).toLocaleString("en-IN")}`;
-  return (
-    <details style={{ marginTop: 8 }}>
-      <summary className="small muted" style={{ cursor: "pointer" }}>
-        Setup scorecard · last {sessions} sessions
-        <Info label="About the scorecard">
-          Every loaded session replayed with the live rules (one trade at a time, your limits, the same filters), scored on the option&apos;s
-          premium change after Zerodha charges. Expectancy is the average ₹ per trade. A setup with 5+ trades and expectancy at or below zero
-          lowers a call&apos;s grade. Past results don&apos;t promise future ones.
-        </Info>
-      </summary>
-      {scores.length === 0 ? (
-        <div className="muted small">No trades in the loaded sessions.</div>
-      ) : (
-        <div className="table-wrap">
-          <table className="small">
-            <thead>
-              <tr>
-                <th>Setup</th>
-                <th className="num">Trades</th>
-                <th className="num">Win %</th>
-                <th className="num">Avg win</th>
-                <th className="num">Avg loss</th>
-                <th className="num">Per trade</th>
-              </tr>
-            </thead>
-            <tbody>
-              {scores.map((x) => (
-                <tr key={x.name}>
-                  <td>{SETUP_LABEL[x.name]}</td>
-                  <td className="num">{x.trades}</td>
-                  <td className="num">{Math.round((x.wins / x.trades) * 100)}%</td>
-                  <td className="num pos">{x.wins ? rs(x.avgWin) : "—"}</td>
-                  <td className="num neg">{x.trades > x.wins ? rs(x.avgLoss) : "—"}</td>
-                  <td className={`num ${x.expectancy > 0 ? "pos" : "neg"}`}>
-                    <strong>{rs(x.expectancy)}</strong>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </details>
   );
 }
 
@@ -934,88 +796,6 @@ function PositionalPanel({
       )}
       <div className="muted" style={{ marginTop: 4, fontSize: 11 }}>
         Price levels only · rules, not advice
-      </div>
-    </div>
-  );
-}
-
-function ManualForm({ bars, frame, onSave }: { bars: Bar15[]; frame: Frame; onSave: (v: ManualChannel) => void }) {
-  const value: ManualChannel | null = null as ManualChannel | null;
-  const days = [...new Set(bars.map((b) => b.day))].reverse();
-  const times = [...new Set(bars.map((b) => b.time))].sort();
-  const find = (t: number | undefined) => bars.find((b) => b.t === t);
-  const [line, setLine] = useState<"bottom" | "top">(value?.line ?? "bottom");
-  const [d1, setD1] = useState(find(value?.t1)?.day ?? days[Math.min(9, days.length - 1)]);
-  const [h1, setH1] = useState(find(value?.t1)?.time ?? frame.first);
-  const [p1, setP1] = useState(value ? String(value.p1) : "");
-  const [d2, setD2] = useState(find(value?.t2)?.day ?? days[Math.min(2, days.length - 1)]);
-  const [h2, setH2] = useState(find(value?.t2)?.time ?? frame.last);
-  const [p2, setP2] = useState(value ? String(value.p2) : "");
-  const [width, setWidth] = useState(value ? String(value.width) : "");
-  const [err, setErr] = useState<string | null>(null);
-
-  const save = () => {
-    const b1 = bars.find((b) => b.day === d1 && b.time === h1);
-    const b2 = bars.find((b) => b.day === d2 && b.time === h2);
-    const v = { line, t1: b1?.t ?? 0, p1: Number(p1), t2: b2?.t ?? 0, p2: Number(p2), width: Number(width) };
-    if (!b1 || !b2) return setErr("There's no candle at one of those times.");
-    if (b1.t === b2.t) return setErr("Pick two different candles.");
-    if (!(v.p1 > 0 && v.p2 > 0 && v.width > 0)) return setErr("Enter both prices and the width in points.");
-    setErr(null);
-    onSave(v);
-  };
-  const point = (label: string, d: string, setD: (s: string) => void, h: string, setH: (s: string) => void, p: string, setP: (s: string) => void) => (
-    <label className="field">
-      <span className="label">{label}</span>
-      <span className="control">
-        <select value={d} onChange={(e) => setD(e.target.value)} aria-label={`${label} day`}>
-          {days.map((x) => (
-            <option key={x} value={x}>
-              {fmtDate(x)}
-            </option>
-          ))}
-        </select>
-        {frame.intraday && (
-          <select value={h} onChange={(e) => setH(e.target.value)} aria-label={`${label} time`}>
-            {times.map((x) => (
-              <option key={x}>{x}</option>
-            ))}
-          </select>
-        )}
-        <input inputMode="decimal" placeholder="Price" value={p} onChange={(e) => setP(e.target.value)} style={{ width: 90 }} aria-label={`${label} price`} />
-      </span>
-    </label>
-  );
-  return (
-    <div className="card" style={{ background: "var(--surface-2)", margin: "8px 0 12px" }}>
-      <div className="small" style={{ marginBottom: 8 }}>
-        Put two points on one line of your channel ({frame.intraday ? `${frame.label} candle start times` : "candle dates"}), then its width. It&apos;s saved in
-        this browser only, for this chart.
-      </div>
-      <div className="form-grid">
-        <label className="field">
-          <span className="label">The points are on the</span>
-          <span className="control">
-            <select value={line} onChange={(e) => setLine(e.target.value as "bottom" | "top")}>
-              <option value="bottom">Bottom line</option>
-              <option value="top">Top line</option>
-            </select>
-          </span>
-        </label>
-        {point("Point 1", d1, setD1, h1, setH1, p1, setP1)}
-        {point("Point 2", d2, setD2, h2, setH2, p2, setP2)}
-        <label className="field">
-          <span className="label">Width (price)</span>
-          <span className="control">
-            <input inputMode="decimal" value={width} onChange={(e) => setWidth(e.target.value)} placeholder={`e.g. ${px(575 * frame.scale, bars[bars.length - 1].close)}`} />
-          </span>
-        </label>
-      </div>
-      {err && <div className="neg small" style={{ marginTop: 6 }}>{err}</div>}
-      <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-        <button className="btn btn-sm btn-primary" onClick={save}>
-          Save channel
-        </button>
       </div>
     </div>
   );

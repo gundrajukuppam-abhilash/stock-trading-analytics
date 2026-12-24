@@ -16,8 +16,9 @@ export const LEAN_MIN = 2;
 
 export interface ChannelVote {
   tf: FrameId;
-  channel: "rising" | "falling" | "inner";
-  vote: -1 | 0 | 1;
+  channel: "rising" | "falling" | "inner" | "today";
+  /** ±1 per channel; today's trend counts ±2. */
+  vote: -2 | -1 | 0 | 1 | 2;
   why: string;
 }
 
@@ -86,3 +87,40 @@ export function dayLean(frames: HigherFrame[], day: string): LeanRead {
 
 /** Lean → the side calls are taken on; a flat day takes no calls. */
 export const leanSide = (l: Lean): DaySide => (l === "positive" ? "up" : l === "negative" ? "down" : "none");
+
+/** Share of a normal day's range (10-day average high–low) the price must have moved from the open for a trend day. */
+export const TREND_MOVE = 0.35;
+
+/**
+ * Today's own price action: a trend day once price has moved at least 35% of a normal day's range away from
+ * the open, sits on that side of the session's average price, and today's intraday channel slopes the same way.
+ * Votes ±2 (so a falling trend day on a flat higher-timeframe read becomes a PE day), else null.
+ */
+export function intradayTrend(bars: Bar15[], f: Frame, adr: number | null, price = bars[bars.length - 1]?.close): ChannelVote | null {
+  const n = bars.length;
+  if (!f.intraday || !n || !adr || !(price > 0)) return null;
+  const day = bars[n - 1].day;
+  let s = n;
+  while (s > 0 && bars[s - 1].day === day) s--;
+  // At least 45 minutes of the session first, so the opening swing alone doesn't count.
+  if ((n - s) * f.seconds < 45 * 60) return null;
+  const today = bars.slice(s);
+  const open = today[0].open;
+  const avg = today.reduce((a, b) => a + (b.high + b.low + b.close) / 3, 0) / today.length;
+  const ch = intradayChannel(bars, n, f);
+  const move = price - open;
+  if (Math.abs(move) < TREND_MOVE * adr) return null;
+  const pctOfRange = Math.round((Math.abs(move) / adr) * 100);
+  if (move < 0 && price < avg && (!ch || ch.m < 0))
+    return { tf: f.id, channel: "today", vote: -2, why: `falling trend day: ${pctOfRange}% of a normal day's range below the open, under the day's average` };
+  if (move > 0 && price > avg && (!ch || ch.m > 0))
+    return { tf: f.id, channel: "today", vote: 2, why: `rising trend day: ${pctOfRange}% of a normal day's range above the open, over the day's average` };
+  return null;
+}
+
+/** The day's lean with today's trend vote added. */
+export function withToday(read: LeanRead, today: ChannelVote | null): LeanRead {
+  if (!today) return read;
+  const score = read.score + today.vote;
+  return { lean: score >= LEAN_MIN ? "positive" : score <= -LEAN_MIN ? "negative" : "flat", score, votes: [...read.votes, today] };
+}
