@@ -129,7 +129,7 @@ export default function NiftyChannels() {
   const [lotSizes, setLotSizes] = useState<Record<string, number>>({});
   const [raw, setRaw] = useState<Bar15[] | null>(null);
   /** Latest traded price, streamed every few seconds while the market is open. */
-  const [tick, setTick] = useState<{ price: number; at: number; source: string } | null>(null);
+  const [tick, setTick] = useState<{ price: number; at: number; source: string; prevClose: number | null } | null>(null);
   const loadRef = useRef<(() => void) | null>(null);
   /** A Refresh in progress, and when prices last arrived (ms). */
   const [busy, setBusy] = useState(false);
@@ -205,7 +205,7 @@ export default function NiftyChannels() {
         .then((r) => (r.ok ? r.json() : null))
         .then((j) => {
           if (!live || !j?.ltp) return;
-          setTick({ price: j.ltp, at: j.at ?? nowSec(), source: j.source });
+          setTick({ price: j.ltp, at: j.at ?? nowSec(), source: j.source, prevClose: j.prevClose ?? null });
           setUpdated(Date.now());
         })
         .catch(() => undefined);
@@ -556,7 +556,8 @@ export default function NiftyChannels() {
     if (ch) saveDrawn([...drawn, ch]);
   };
 
-  const prevClose = frame.intraday ? ([...bars].reverse().find((b) => b.day < last.day)?.close ?? null) : (bars[n - 2]?.close ?? null);
+  // Change vs the official previous close (from the live feed) when it's known, else the candles' own.
+  const prevClose = tick?.prevClose && last.day === istParts(tick.at).day ? tick.prevClose : frame.intraday ? ([...bars].reverse().find((b) => b.day < last.day)?.close ?? null) : (bars[n - 2]?.close ?? null);
   const change = prevClose ? ltp - prevClose : null;
   const isOpen = marketOpen();
   const asOf = updated ? new Date(updated + 19800 * 1000).toISOString().slice(11, 19) : null;

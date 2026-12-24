@@ -240,3 +240,20 @@ tr.is-selected { background: color-mix(in srgb, var(--accent) 10%, transparent);
 .chart-settings > summary { cursor: pointer; font-size: 13px; color: var(--text-2); }
 .tf-seg button { white-space: nowrap; }
 @media (max-width: 600px) { .tf-seg button { padding: 6px 10px; } }
+
+/* Homepage */
+.home { padding: 40px 20px 64px; max-width: 760px; }
+.home-hero h1 { font-size: 34px; letter-spacing: -0.02em; margin-bottom: 10px; }
+.home-hero p { font-size: 16px; color: var(--text-2); margin: 0 0 20px; }
+.home-hero .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
+.live-card, .home-tile { display: block; color: var(--text); transition: border-color .15s; }
+.live-card:hover, .home-tile:hover { border-color: var(--accent); }
+.live-card-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px; }
+.home-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-top: 32px; }
+.home-foot { margin-top: 24px; }
+.home-tile .badge { white-space: nowrap; }
+@media (max-width: 560px) {
+  .home { padding-top: 24px; }
+  .home-hero h1 { font-size: 26px; }
+  .home-hero .actions .btn { flex: 1 1 100%; justify-content: center; }
+}
