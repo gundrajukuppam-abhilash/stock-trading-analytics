@@ -7,6 +7,7 @@ import { type CallPlan, DEFAULT_SETTINGS, type TraderSettings } from "@/lib/nift
 import { type DayPlan, t1Lots } from "@/lib/nifty-plan";
 import type { GapKind, GapStats, Scenario } from "@/lib/nifty-scenarios";
 import type { LeanRead } from "@/lib/day-lean";
+import { type Spread, SPREAD_BOOK, SPREAD_LOTS, SPREAD_STOP, SPREAD_WEEK_STOP } from "@/lib/nifty-spread";
 
 const STORE = "tl_trader_settings";
 export const rs = (n: number) => `₹${Math.round(Math.abs(n)).toLocaleString("en-IN")}`;
@@ -309,6 +310,38 @@ export function ScenarioPanel({
       ) : (
         <Action text="WAIT" note={ctx.lean?.lean === "flat" ? "flat day: no CE or PE" : "no setup for this open"} />
       )}
+    </div>
+  );
+}
+
+const k = (n: number) => `₹${Math.round(n / 1000)}k`;
+
+/** The day's credit spread (Nifty only): bull put on a positive day, bear call on a negative one. */
+export function SpreadPanel({ spread, flat, lotSize }: { spread: Spread | null; flat: boolean; lotSize: number }) {
+  if (!spread)
+    return flat ? (
+      <div style={{ ...box, marginTop: 8 }}>
+        <Action text="NO SPREAD" note="flat day" />
+      </div>
+    ) : null;
+  const s = spread;
+  const [a, b] = SPREAD_LOTS;
+  const p = (v: number) => `₹${v.toFixed(v < 100 ? 1 : 0)}`;
+  const stop = s.stopAt.every((x) => Number.isFinite(x)) ? ` · Nifty ≈ ${pts(s.stopAt[1])}–${pts(s.stopAt[0])}` : "";
+  return (
+    <div style={{ ...box, marginTop: 8 }}>
+      <Action text={s.kind === "bull put" ? "BULL PUT SPREAD" : "BEAR CALL SPREAD"} color={s.kind === "bull put" ? "var(--profit)" : "var(--loss)"} note={`${shortDate(s.expiry)} expiry`} />
+      <Rows
+        rows={[
+          ["Sell", `NIFTY ${s.sell} ${s.right} · ${p(s.sellPremium)}`],
+          ["Buy", `NIFTY ${s.buy} ${s.right} · ${p(s.buyPremium)}`],
+          ["Lots", `${a}–${b} × ${lotSize} · credit ≈ ${p(s.credit)}`],
+          ["Book profit", `${k(SPREAD_BOOK[0])}–${k(SPREAD_BOOK[1])}`, "pos"],
+          ["Stop loss", `${k(SPREAD_STOP)} loss${stop}`, "neg"],
+          ["Max loss", `${rs(s.maxLossUnit * lotSize * a)}–${rs(s.maxLossUnit * lotSize * b)}`, "neg"],
+        ]}
+      />
+      <div className="muted small">1 trade a day · stop for the week after {k(SPREAD_WEEK_STOP)} loss · premiums estimated, check Kite</div>
     </div>
   );
 }

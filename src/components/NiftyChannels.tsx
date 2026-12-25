@@ -40,7 +40,8 @@ import { dayLean, type HigherFrame, intradayTrend, type LeanRead, leanSide, with
 import { impliedVol, monthlyExpiry, nextExpiry, NIFTY_OPTIONS, type OptionSpec, stockStrikeStep, yearsTo } from "@/lib/nifty-options";
 import { bothCalls, type GapKind, gapStats, nextSession, type ScenarioTrade, tomorrowPlan } from "@/lib/nifty-scenarios";
 import { NIFTY, NIFTY50_STOCKS, symbolOf } from "@/lib/symbols";
-import { type PanelCtx, PlanPanel, ScenarioPanel, useTraderSettings } from "./CallPlanCard";
+import { type PanelCtx, PlanPanel, ScenarioPanel, SpreadPanel, useTraderSettings } from "./CallPlanCard";
+import { spreadFor } from "@/lib/nifty-spread";
 import CandleChart, { type ChannelDraw } from "./CandleChart";
 import Info from "./Info";
 
@@ -691,6 +692,12 @@ export default function NiftyChannels() {
             ) : (
               <div className="muted small">Not enough candles for tomorrow&apos;s plan.</div>
             )}
+            {isNifty &&
+              (shownView === "today"
+                ? !sessionDone && ctx.lean && <SpreadPanel spread={spreadFor(ctx.lean.lean, ltp, last.day, last.time, vol, sized.lotSize)} flat={ctx.lean.lean === "flat"} lotSize={sized.lotSize} />
+                : tomorrow && picked && tomorrowCtx.lean && (
+                    <SpreadPanel spread={spreadFor(tomorrowCtx.lean.lean, picked.open, tomorrow.day, "09:15", vol, sized.lotSize)} flat={tomorrowCtx.lean.lean === "flat"} lotSize={sized.lotSize} />
+                  ))}
           </div>
         )}
         {brokenDrawn > 0 && <div className="muted small" style={{ marginTop: 6 }}>A channel you drew starts before this data — draw it again.</div>}
