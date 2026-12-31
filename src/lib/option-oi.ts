@@ -228,6 +228,8 @@ export const MIN_TAG_OI = 1e5;
 export interface Block {
   /** "HH:MM" start of the block. */
   start: string;
+  /** OI at the end of the block (last known if the block had no candle); null before any data. */
+  oi: number | null;
   oiChange: number;
   premChange: number;
   /** null when the OI change is under MIN_TAG_OI or the premium didn't move. */
@@ -260,11 +262,11 @@ export function toBlocks(right: Right, today: OiCandle[], prevOi: number | null,
     const c = last.get(i);
     const start = hhmm(OPEN_MIN + i * size);
     if (!c || oi == null || prem == null) {
-      out.push({ start, oiChange: 0, premChange: 0, tag: null });
+      out.push({ start, oi: c?.oi ?? oi, oiChange: 0, premChange: 0, tag: null });
     } else {
       const d = c.oi - oi;
       const p = c.close - prem;
-      out.push({ start, oiChange: d, premChange: p, tag: Math.abs(d) >= MIN_TAG_OI ? (classify(right, d, p)?.kind ?? null) : null });
+      out.push({ start, oi: c.oi, oiChange: d, premChange: p, tag: Math.abs(d) >= MIN_TAG_OI ? (classify(right, d, p)?.kind ?? null) : null });
     }
     if (c) {
       oi = c.oi;
