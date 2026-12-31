@@ -5,12 +5,34 @@
  */
 import { NIFTY50_STOCKS } from "./nifty50";
 
+/** Google News search: pulls Indian market headlines from many publishers; each item names its publisher. */
+const GOOGLE_NEWS = (q: string) =>
+  `https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=en-IN&gl=IN&ceid=IN:en`;
+
 export const NEWS_FEEDS: { source: string; url: string }[] = [
   { source: "Economic Times", url: "https://economictimes.indiatimes.com/markets/rssfeeds/1977021501.cms" },
+  { source: "Economic Times", url: "https://economictimes.indiatimes.com/markets/stocks/rssfeeds/2146842.cms" },
+  { source: "Economic Times", url: "https://economictimes.indiatimes.com/news/economy/rssfeeds/1373380680.cms" },
   { source: "Moneycontrol", url: "https://www.moneycontrol.com/rss/marketreports.xml" },
   { source: "Moneycontrol", url: "https://www.moneycontrol.com/rss/business.xml" },
+  { source: "Moneycontrol", url: "https://www.moneycontrol.com/rss/latestnews.xml" },
+  { source: "Moneycontrol", url: "https://www.moneycontrol.com/rss/buzzingstocks.xml" },
+  { source: "Moneycontrol", url: "https://www.moneycontrol.com/rss/results.xml" },
+  { source: "Moneycontrol", url: "https://www.moneycontrol.com/rss/economy.xml" },
   { source: "Livemint", url: "https://www.livemint.com/rss/markets" },
+  { source: "Livemint", url: "https://www.livemint.com/rss/companies" },
+  { source: "Livemint", url: "https://www.livemint.com/rss/economy" },
   { source: "Business Standard", url: "https://www.business-standard.com/rss/markets-106.rss" },
+  { source: "Business Standard", url: "https://www.business-standard.com/rss/companies-101.rss" },
+  { source: "Business Standard", url: "https://www.business-standard.com/rss/economy-102.rss" },
+  { source: "Hindu BusinessLine", url: "https://www.thehindubusinessline.com/markets/stock-markets/feeder/default.rss" },
+  { source: "Hindu BusinessLine", url: "https://www.thehindubusinessline.com/economy/feeder/default.rss" },
+  { source: "Financial Express", url: "https://www.financialexpress.com/market/feed/" },
+  { source: "CNBC-TV18", url: "https://www.cnbctv18.com/commonfeeds/v1/cne/rss/market.xml" },
+  { source: "Zee Business", url: "https://www.zeebiz.com/market-news.xml" },
+  { source: "NDTV Profit", url: "https://feeds.feedburner.com/ndtvprofit-latest" },
+  { source: "Google News", url: GOOGLE_NEWS("Nifty OR Sensex OR \"stock market\" when:1d") },
+  { source: "Google News", url: GOOGLE_NEWS("RBI OR FII OR rupee OR \"Q3 results\" India stocks when:1d") },
 ];
 
 export type NewsKind = "Moving Nifty" | "Results" | "Sectors" | "RBI & macro" | "Global";
@@ -52,8 +74,11 @@ export function parseRss(xml: string, source: string): RawItem[] {
   const out: RawItem[] = [];
   for (const m of xml.matchAll(/<item[\s>][\s\S]*?<\/item>/g)) {
     const tag = (name: string) => decode(m[0].match(new RegExp(`<${name}[^>]*>([\\s\\S]*?)</${name}>`))?.[1] ?? "");
-    const title = tag("title");
-    if (title) out.push({ title, link: tag("link") || tag("guid"), pubDate: tag("pubDate"), source });
+    let title = tag("title");
+    // Aggregators (Google News) name the publisher in <source> and append " - Publisher" to the title.
+    const publisher = tag("source");
+    if (publisher && title.endsWith(` - ${publisher}`)) title = title.slice(0, -(publisher.length + 3)).trim();
+    if (title) out.push({ title, link: tag("link") || tag("guid"), pubDate: tag("pubDate"), source: publisher || source });
   }
   return out;
 }
@@ -128,7 +153,7 @@ export function classify(raw: RawItem): NewsItem | null {
 }
 
 /** Classify, drop duplicates (same headline from two feeds) and sort newest first. */
-export function buildNews(raw: RawItem[], sinceSec = 0, limit = 40): NewsItem[] {
+export function buildNews(raw: RawItem[], sinceSec = 0, limit = 80): NewsItem[] {
   const seen = new Set<string>();
   const out: NewsItem[] = [];
   for (const r of raw) {

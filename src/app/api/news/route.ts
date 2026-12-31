@@ -22,5 +22,7 @@ export async function GET() {
   const raw = lists.flat();
   if (raw.length === 0) return NextResponse.json({ error: "News feeds are not reachable right now.", items: [] }, { status: 502 });
   const items = buildNews(raw, Math.floor(Date.now() / 1000) - 36 * 3600);
-  return NextResponse.json({ items, updatedAt: Math.floor(Date.now() / 1000) }, { headers: { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=120" } });
+  /** Headlines read per feed, so a dead feed is easy to spot. */
+  const feeds = NEWS_FEEDS.map((f, i) => ({ source: f.source, url: f.url, read: lists[i].length }));
+  return NextResponse.json({ items, feeds, updatedAt: Math.floor(Date.now() / 1000) }, { headers: { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=120" } });
 }

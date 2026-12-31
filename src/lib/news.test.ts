@@ -23,6 +23,10 @@ describe("news", () => {
   it("drops unrelated headlines", () => {
     expect(classify({ title: "Monsoon festival in Kerala", link: "", pubDate: "", source: "" })).toBeNull();
   });
+  it("takes the publisher from aggregator feeds", () => {
+    const g = `<rss><channel><item><title>Sensex falls 500 points - The Hindu</title><link>https://g/1</link><pubDate>Wed, 31 Dec 2026 06:00:00 GMT</pubDate><source url="https://thehindu.com">The Hindu</source></item></channel></rss>`;
+    expect(parseRss(g, "Google News")[0]).toMatchObject({ title: "Sensex falls 500 points", source: "The Hindu" });
+  });
   it("tone is neutral when words conflict", () => {
     expect(tone("Stocks rise then fall")).toBe("Neutral");
   });
