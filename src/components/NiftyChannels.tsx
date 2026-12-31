@@ -44,7 +44,7 @@ import { type PanelCtx, PlanPanel, ScenarioPanel, SpreadPanel, useTraderSettings
 import { spreadFor } from "@/lib/nifty-spread";
 import { buildLevels, circled, type Level as KeyLevel, priceAction } from "@/lib/levels";
 import { LevelsPlan, type ReadItem, useStrategy } from "./LevelsPlan";
-import type { PlanCtx } from "@/lib/strategy-plans";
+import { planFor, type PlanCtx } from "@/lib/strategy-plans";
 import CandleChart, { type ChannelDraw } from "./CandleChart";
 import Info from "./Info";
 import { blocks as cfBlocks, confirmations, FAMILY, type Level, levelTriggers, mergeLevels, nextLevel, trimTargets, verdict, type Verdict, type Check as CfCheck, type Family } from "@/lib/confirm";
@@ -168,6 +168,8 @@ export default function NiftyChannels({ funds = null }: { funds?: number | null 
   const [cfArm, setCfArm] = useState(false);
   useEffect(() => setCfArm(localStorage.getItem(CF_ARM) === "on"), []);
   const [strategy, setStrategy] = useStrategy();
+  /** The picked strategy's entry / stop / target lines are drawn only after a tap on it. */
+  const [planOnChart, setPlanOnChart] = useState(false);
   const [lotSizes, setLotSizes] = useState<Record<string, number>>({});
   const [raw, setRaw] = useState<Bar15[] | null>(null);
   /** Latest traded price, streamed every few seconds while the market is open. */
@@ -832,6 +834,14 @@ export default function NiftyChannels({ funds = null }: { funds?: number | null 
       { label: "Volume", value: m?.volRatio != null ? `${m.volRatio.toFixed(1)}× usual` : "—" },
     ];
   }
+  const lineFrom = lvView === "tomorrow" ? nextX : n - start + (formingBar ? 1 : 0);
+  const KIND_COLOR = { entry: "var(--accent)", stop: "var(--loss)", target: "var(--profit)" } as const;
+  const stratLines =
+    planCtx && planOnChart
+      ? planFor(strategy, planCtx)
+          .trades.filter((t) => !t.title.startsWith("OTHER SIDE"))
+          .flatMap((t, j) => t.lines.map((l, i) => ({ key: `sp${j}${i}`, from: lineFrom, price: l.price, label: `${l.label} ${fmt(l.price)}`, color: KIND_COLOR[l.kind], dash: l.kind !== "entry" })))
+      : [];
   const levelLines = keyLevels.map((l) => ({
     key: `kl${l.n}`,
     from: lvView === "tomorrow" ? nextX : Math.max(0, todayBars.length ? n - todayBars.length - start : 0),
@@ -956,8 +966,8 @@ export default function NiftyChannels({ funds = null }: { funds?: number | null 
           onPick={taps ? pick : undefined}
           draft={(taps ?? []).filter((t) => t.i >= start).map((t) => ({ i: t.i - start, price: t.price }))}
           trades={marks}
-          lines={[...sigmaLines, ...(keyLevels.length ? levelLines : oiLines), ...(shownView === "tomorrow" ? tomorrowLines : planLines)]}
-          points={shownView === "tomorrow" ? gapPoints : []}
+          lines={[...sigmaLines, ...(keyLevels.length ? levelLines : oiLines), ...(cf ? [...(open && shownView === "today" ? planLines : []), ...stratLines] : shownView === "tomorrow" ? tomorrowLines : planLines)]}
+          points={shownView === "tomorrow" && !cf ? gapPoints : []}
           forming={!!formingBar}
           overlay={
             !frame.intraday ? (
@@ -1046,6 +1056,8 @@ export default function NiftyChannels({ funds = null }: { funds?: number | null 
             ctx={planCtx}
             strategy={strategy}
             onStrategy={setStrategy}
+            onChart={planOnChart}
+            onToggleChart={setPlanOnChart}
           />
         )}
         {cf && shownView === "today" && <TriggerList rows={trigRows} />}

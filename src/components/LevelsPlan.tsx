@@ -67,7 +67,26 @@ function LevelRow({ l, spotAfter }: { l: Level; spotAfter?: number }) {
   );
 }
 
-export function LevelsPlan({ title, read, levels, ctx, strategy, onStrategy }: { title: string; read: ReadItem[]; levels: Level[]; ctx: PlanCtx; strategy: StrategyId; onStrategy: (s: StrategyId) => void }) {
+export function LevelsPlan({
+  title,
+  read,
+  levels,
+  ctx,
+  strategy,
+  onStrategy,
+  onChart,
+  onToggleChart,
+}: {
+  title: string;
+  read: ReadItem[];
+  levels: Level[];
+  ctx: PlanCtx;
+  strategy: StrategyId;
+  onStrategy: (s: StrategyId) => void;
+  /** Whether the picked strategy's lines are on the chart. */
+  onChart: boolean;
+  onToggleChart: (on: boolean) => void;
+}) {
   const plan = planFor(strategy, ctx);
   // Spot goes between the last resistance and the first support.
   const lastR = levels.filter((l) => l.price > ctx.spot).length - 1;
@@ -99,13 +118,21 @@ export function LevelsPlan({ title, read, levels, ctx, strategy, onStrategy }: {
       <div className="lv-head muted small">2 · Pick a strategy</div>
       <div className="lv-picks" role="radiogroup" aria-label="Strategy">
         {STRATEGIES.map((s) => (
-          <button key={s.id} role="radio" aria-checked={strategy === s.id} className={`btn btn-sm${strategy === s.id ? " on" : ""}`} onClick={() => onStrategy(s.id)}>
+          <button key={s.id} role="radio" aria-checked={strategy === s.id} className={`btn btn-sm${strategy === s.id ? " on" : ""}`} onClick={() => {
+              // Clicking a strategy draws its lines; clicking the shown one again hides them.
+              if (s.id === strategy) onToggleChart(!onChart);
+              else {
+                onStrategy(s.id);
+                onToggleChart(true);
+              }
+            }}>
             {s.label}
             {s.id === DEFAULT_STRATEGY && <span className="muted"> · default</span>}
           </button>
         ))}
       </div>
       <div className={`lv-fit small ${plan.fit.ok ? "pos" : "warn"}`}>{plan.fit.text}</div>
+      <div className="muted small">{onChart ? "Lines on the chart · tap the strategy again to hide" : "Tap a strategy to draw its lines on the chart"}</div>
       {plan.none && <div className="muted small">No plan: {plan.none}.</div>}
       {plan.trades.map((t) => (
         <div key={t.title} className="lv-plan">
