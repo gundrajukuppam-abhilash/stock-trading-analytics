@@ -27,11 +27,9 @@ export const NEWS_FEEDS: { source: string; url: string }[] = [
   { source: "Business Standard", url: "https://www.business-standard.com/rss/economy-102.rss" },
   { source: "Hindu BusinessLine", url: "https://www.thehindubusinessline.com/markets/stock-markets/feeder/default.rss" },
   { source: "Hindu BusinessLine", url: "https://www.thehindubusinessline.com/economy/feeder/default.rss" },
-  { source: "Financial Express", url: "https://www.financialexpress.com/market/feed/" },
   { source: "CNBC-TV18", url: "https://www.cnbctv18.com/commonfeeds/v1/cne/rss/market.xml" },
-  { source: "Zee Business", url: "https://www.zeebiz.com/market-news.xml" },
   { source: "NDTV Profit", url: "https://feeds.feedburner.com/ndtvprofit-latest" },
-  { source: "Google News", url: GOOGLE_NEWS("Nifty OR Sensex OR \"stock market\" when:1d") },
+  { source: "Google News", url: GOOGLE_NEWS("Nifty OR Sensex OR \"Dalal Street\" when:1d") },
   { source: "Google News", url: GOOGLE_NEWS("RBI OR FII OR rupee OR \"Q3 results\" India stocks when:1d") },
 ];
 
@@ -70,6 +68,10 @@ const decode = (s: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
+/** Same publisher under one name, so "The Economic Times" and "Economic Times" read alike. */
+const cleanPublisher = (p: string) =>
+  p.replace(/^The (?=Economic Times|Financial Express|Hindu BusinessLine)/, "").replace(/\.com$/i, "").replace(/^.*\.economictimes\.indiatimes$/, "Economic Times");
+
 export function parseRss(xml: string, source: string): RawItem[] {
   const out: RawItem[] = [];
   for (const m of xml.matchAll(/<item[\s>][\s\S]*?<\/item>/g)) {
@@ -78,7 +80,7 @@ export function parseRss(xml: string, source: string): RawItem[] {
     // Aggregators (Google News) name the publisher in <source> and append " - Publisher" to the title.
     const publisher = tag("source");
     if (publisher && title.endsWith(` - ${publisher}`)) title = title.slice(0, -(publisher.length + 3)).trim();
-    if (title) out.push({ title, link: tag("link") || tag("guid"), pubDate: tag("pubDate"), source: publisher || source });
+    if (title) out.push({ title, link: tag("link") || tag("guid"), pubDate: tag("pubDate"), source: publisher ? cleanPublisher(publisher) : source });
   }
   return out;
 }
