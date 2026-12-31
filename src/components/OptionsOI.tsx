@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { marketOpen } from "@/lib/market-hours";
+import OiTimeline from "./OiTimeline";
 import {
   type Lean,
   type OiCandle,
   type Spike,
-  type SpikeKind,
   type StrikeRow,
+  KIND_NAME,
   SPIKE_TIMES,
   findSpikes,
   oiChecks,
@@ -43,7 +44,8 @@ const signedLakh = (n: number) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${(Math.ab
 const dayLabel = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" });
 const timeIst = (iso: string) => new Date(iso).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata" });
 
-const KIND_LABEL: Record<SpikeKind, string> = { writing: "Writing", covering: "Short covering", buying: "Fresh buying" };
+/** Nifty 50 index token: its 5-min closes give the Nifty row of the OI grid. */
+const NIFTY_TOKEN = 256265;
 const LEAN: Record<Lean, { text: string; cls: string }> = {
   CE: { text: "Favours CE", cls: "pos" },
   PE: { text: "Favours PE", cls: "neg" },
@@ -53,9 +55,10 @@ const LEAN: Record<Lean, { text: string; cls: string }> = {
 function spikeRead(s: Spike): string {
   const k = lvl(s.strike);
   if (s.lowVolume) return "Little volume behind it. Low confidence, so no call from it.";
-  if (s.kind === "writing") return s.right === "PE" ? `Put writers defending ${k}. Floor getting stronger.` : `Call writers capping ${k}. Ceiling getting stronger.`;
-  if (s.kind === "covering") return s.right === "PE" ? `Put writers at ${k} are exiting. Floor weakening.` : `Call writers at ${k} are exiting. Ceiling weakening.`;
-  return s.right === "CE" ? `Buyers betting on a move above ${k}.` : `Buyers betting on a move below ${k}.`;
+  if (s.kind === "SB") return s.right === "PE" ? `Put writers defending ${k}. Floor getting stronger.` : `Call writers capping ${k}. Ceiling getting stronger.`;
+  if (s.kind === "SC") return s.right === "PE" ? `Put writers at ${k} are exiting. Floor weakening.` : `Call writers at ${k} are exiting. Ceiling weakening.`;
+  if (s.kind === "LB") return s.right === "CE" ? `Buyers betting on a move above ${k}.` : `Buyers betting on a move below ${k}.`;
+  return s.right === "CE" ? `Call buyers at ${k} are quitting.` : `Put buyers at ${k} are quitting.`;
 }
 
 export default function OptionsOI() {
@@ -95,8 +98,12 @@ export default function OptionsOI() {
   const loadCandles = useCallback(async (tokens: number[]) => {
     const run = ++candleRun.current;
     setProgress({ done: 0, total: tokens.length });
-    for (let i = 0; i < tokens.length; i += BATCH) {
-      const part = tokens.slice(i, i + BATCH);
+    // Option contracts in batches, then the Nifty index on its own (a failure there loses no OI).
+    const parts: number[][] = [];
+    for (let i = 0; i < tokens.length; i += BATCH) parts.push(tokens.slice(i, i + BATCH));
+    parts.push([NIFTY_TOKEN]);
+    for (let j = 0, i = 0; j < parts.length; j++, i += BATCH) {
+      const part = parts[j];
       try {
         const res = await fetch(`/api/kite/oi-candles?tokens=${part.join(",")}`, { cache: "no-store" });
         const json = await res.json();
@@ -259,6 +266,8 @@ export default function OptionsOI() {
         </div>
       )}
 
+      <OiTimeline rows={rows} series={series} spot={chain.spot} niftyToken={NIFTY_TOKEN} />
+
       <div className="oi-two">
         <section className="card">
           <div className="card-head">
@@ -325,8 +334,11 @@ export default function OptionsOI() {
                 <b>
                   {s.strike} {s.right}
                 </b>
+                <span className="pill" style={{ color: s.right === "CE" ? "#FDBA74" : "#93C5FD" }}>
+                  OI {signedLakh(s.oiChange)}
+                </span>
                 <span className="pill">
-                  {s.kind === "buying" ? (s.right === "CE" ? "Call buying" : "Put buying") : KIND_LABEL[s.kind]}
+                  {s.right === "CE" ? "Call" : "Put"} {KIND_NAME[s.kind].toLowerCase()}
                   {s.lowVolume ? " · low volume" : ""}
                 </span>
                 <span className={`pill ${LEAN[s.lean].cls}`} style={{ marginLeft: "auto" }}>
@@ -335,7 +347,7 @@ export default function OptionsOI() {
               </div>
               <div className="small" style={{ paddingLeft: 48, display: "flex", gap: 14, flexWrap: "wrap", fontVariantNumeric: "tabular-nums" }}>
                 <span>
-                  OI <b>{signedLakh(s.oiChange)}</b> <span className="muted">({s.oiTimes.toFixed(1)}×)</span>
+                  <b>{s.oiTimes.toFixed(1)}×</b> usual
                 </span>
                 <span>
                   Vol <b>{s.volTimes.toFixed(1)}×</b>
@@ -353,35 +365,6 @@ export default function OptionsOI() {
       </div>
 
       <div className="oi-two">
-        <section className="card">
-          <h3 style={{ margin: "0 0 12px", fontSize: 16 }}>How a spike is labelled</h3>
-          <div className="oi-legend">
-            <div>
-              <b>Writing</b>
-              <span className="muted">OI up, premium down</span>
-              <span>On CE a ceiling, on PE a floor</span>
-            </div>
-            <div>
-              <b>Short covering</b>
-              <span className="muted">OI down, premium up</span>
-              <span>On CE a push up, on PE a push down</span>
-            </div>
-            <div>
-              <b>Fresh buying</b>
-              <span className="muted">OI up, premium up</span>
-              <span>Buyers betting on that side</span>
-            </div>
-            <div>
-              <b>Unwinding</b>
-              <span className="muted">OI down, premium down</span>
-              <span>Buyers quitting. Ignored.</span>
-            </div>
-          </div>
-          <p className="small muted" style={{ marginBottom: 0 }}>
-            A spike with less volume than usual behind it is low confidence.
-          </p>
-        </section>
-
         <section className="card">
           <h3 style={{ margin: "0 0 12px", fontSize: 16 }}>OI check</h3>
           <div className="oi-checks">
@@ -422,8 +405,6 @@ export default function OptionsOI() {
         .oi-spot i { flex: 1; height: 1px; background: var(--accent); }
         .oi-spike { display: flex; flex-direction: column; gap: 5px; padding: 12px 0; border-top: 1px solid var(--border); }
         .oi-spike .pill.pos { color: var(--profit); } .oi-spike .pill.neg { color: var(--loss); }
-        .oi-legend { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; }
-        .oi-legend div { display: flex; flex-direction: column; gap: 3px; background: var(--surface-2); border-radius: 10px; padding: 12px; font-size: 13px; }
         .oi-checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 18px; }
         .oi-checks .pill.pos { color: var(--profit); } .oi-checks .pill.neg { color: var(--loss); }
         @media (max-width: 520px) { .oi-bar span small { display: none; } .oi-row { grid-template-columns: minmax(0,1fr) 52px minmax(0,1fr); } }
