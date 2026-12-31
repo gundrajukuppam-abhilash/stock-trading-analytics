@@ -29,7 +29,7 @@ const WINS: [Win, string][] = [
   ["day", "Today"],
 ];
 /** Strikes each side of ATM in the grid. */
-const REACH = 6;
+const REACH = 2;
 
 const READ_BG: Record<Read, string> = {
   "Strong bull": "rgba(52,211,153,.42)",
