@@ -320,7 +320,7 @@ export default function OiTimeline({
         .oit-l { display: flex; justify-content: space-between; gap: 3px; }
         .oit-l > span:first-child { font-weight: 600; }
         .oit-l small { font-size: 8px; font-weight: 700; margin-left: 2px; }
-        .oit-spot { position: absolute; left: -3px; right: -3px; top: -3px; border-top: 2px dashed ${SPOT_C}; pointer-events: none; }
+        .oit-spot { position: absolute; left: -3px; right: -3px; top: 50%; margin-top: -1px; border-top: 2px dashed ${SPOT_C}; pointer-events: none; }
         .oit-legend-spot { color: ${SPOT_C}; font-size: 9px; line-height: 11px; }
         .oit-terms { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
         .oit-terms div { display: flex; flex-direction: column; gap: 2px; background: var(--surface-2); border-radius: 10px; padding: 10px; }
@@ -349,14 +349,16 @@ function Row({
   step: number;
   n: number;
 }) {
-  // The dotted spot line sits on top of the strike just below spot.
-  const under = (v: number | null) => v != null && g.strike < v && v <= g.strike + step;
+  // The dotted spot line runs through the strike nearest spot, at its true level: through the middle when spot is on
+  // the strike, up to half a row above or below it as spot moves toward the next strike.
+  const near = (v: number | null) => v != null && Math.abs(v - g.strike) <= step / 2 && !(v - g.strike === step / 2 && v > g.strike);
+  const at = (v: number | null) => ({ top: `${50 - ((v ?? g.strike) - g.strike) / step * 100}%` });
   return (
     <>
       <div className="oit-k" style={{ position: "sticky" }}>
-        {under(spot) && (
+        {near(spot) && (
           <>
-            <i className="oit-spot" />
+            <i className="oit-spot" style={at(spot)} />
             <span className="oit-legend-spot">Spot {lvl(spot)}</span>
           </>
         )}
@@ -383,14 +385,14 @@ function Row({
             style={{ background: read ? READ_BG[read] : "transparent" }}
             title={`${g.strike} ${read ?? ""}\nCE ${c ? `${lakhs(c.oiChange)} L ${c.tag ? KIND_NAME[c.tag] : ""}` : "—"}\nPE ${p ? `${lakhs(p.oiChange)} L ${p.tag ? KIND_NAME[p.tag] : ""}` : "—"}`}
           >
-            {under(niftyAt[i]) && <i className="oit-spot" />}
+            {near(niftyAt[i]) && <i className="oit-spot" style={at(niftyAt[i])} />}
             <Line b={c} color={CE_C} tagColor="#FDBA74" />
             <Line b={p} color={PE_C} tagColor="#93C5FD" />
           </div>
         );
       })}
       <div className="oit-c oit-fix oit-now">
-        {under(spot) && <i className="oit-spot" />}
+        {near(spot) && <i className="oit-spot" style={at(spot)} />}
         <Net e={g.ceEnds} color={CE_C} />
         <Net e={g.peEnds} color={PE_C} />
       </div>
