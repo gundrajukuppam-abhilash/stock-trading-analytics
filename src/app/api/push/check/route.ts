@@ -7,14 +7,18 @@ import type { HigherFrame } from "@/lib/day-lean";
 import { niftyAlerts, type PushAlert } from "@/lib/nifty-alerts";
 import { pushReady, readState, writeState } from "@/lib/push-store";
 import { pushTo } from "@/lib/push-send";
+import { githubActionsOk } from "@/lib/github-oidc";
 
 export const maxDuration = 60;
 
-// Run every few minutes in market hours by the scheduler (GitHub Actions), with Authorization: Bearer CRON_SECRET.
+// Run every few minutes in market hours by the scheduler (GitHub Actions), with Authorization: Bearer <the
+// workflow's GitHub OIDC token> (no stored secret needed) or Bearer CRON_SECRET (for a manual run).
 // Works out today's Nifty 15-min calls from public prices (no Zerodha login) and pushes new ones to every signed-up phone.
 export async function GET(req: Request) {
   const secret = process.env.CRON_SECRET;
-  if (!secret || req.headers.get("authorization") !== `Bearer ${secret}`) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const auth = req.headers.get("authorization") ?? "";
+  const bearer = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+  if (!bearer || !((secret && bearer === secret) || (await githubActionsOk(bearer)))) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
   if (!pushReady()) return NextResponse.json({ error: "Phone alerts aren't set up on the server yet." }, { status: 503 });
   const ist = new Date(Date.now() + 19800 * 1000).toISOString();
   const today = ist.slice(0, 10);
