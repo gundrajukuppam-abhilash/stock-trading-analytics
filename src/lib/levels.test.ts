@@ -46,11 +46,14 @@ describe("priceAction", () => {
 
 describe("planFor", () => {
   const ctx: PlanCtx = { spot: 25259, lean: "flat", levels: buildLevels(base), day: "2027-01-01", time: "09:15", vol: 11, lotSize: 65, candle15: 40, adr: 200 };
-  it("defaults to the nearer side's credit spread on a flat day, with the other side as fallback", () => {
+  it("gives one credit spread, at the level nearest spot unless another is chosen", () => {
     const p = planFor("spread", ctx);
-    expect(p.trades[0].title).toBe("BEAR CALL SPREAD");
+    expect(p.trades.map((t) => t.title)).toEqual(["BEAR CALL SPREAD"]);
     expect(p.trades[0].legs).toMatch(/Sell 25300 CE · Buy 25500 CE/);
-    expect(p.trades[1].title).toMatch(/OTHER SIDE · BULL PUT/);
+    const sup = ctx.levels.find((l) => l.kind === "Support")!;
+    const q = planFor("spread", { ...ctx, at: sup.n });
+    expect(q.trades.map((t) => t.title)).toEqual(["BULL PUT SPREAD"]);
+    expect(q.trades[0].rows.find(([k]) => k === "Enter")![1]).toContain(String(sup.price).replace(/(\d{2})(\d{3})$/, "$1,$2"));
   });
   it("sells the CE past the stop, with stop past the level", () => {
     const p = planFor("sell", { ...ctx, lean: "negative" });
