@@ -305,13 +305,24 @@ export function ScenarioPanel({
           </button>
         ))}
       </div>
-      {t ? (
+      {sc.twoSided && sc.calls.length > 0 ? (
+        // Flat day: no lean, so take whichever side breaks first.
+        <>
+          <div className="muted small">Flat day · take whichever triggers first</div>
+          {sc.calls.map((c) => (
+            <div key={c.side} style={{ marginTop: 8 }}>
+              <Action text={`BUY ${rightOf(c.side)}`} color={sideColor(c.side)} note={`if: ${c.trigger}`} />
+              <CallRows t={c} sym={ctx.sym} entryLabel={c.side === "up" ? "Candle close above" : "Candle close below"} />
+            </div>
+          ))}
+        </>
+      ) : t ? (
         <>
           <Action text={`BUY ${rightOf(t.side)}`} color={sideColor(t.side)} />
           <CallRows t={t} sym={ctx.sym} entryLabel={t.side === "up" ? "Candle close above" : "Candle close below"} />
         </>
       ) : (
-        <Action text="WAIT" note={ctx.lean?.lean === "flat" ? "flat day: no CE or PE" : "no setup for this open"} />
+        <Action text="WAIT" note={ctx.lean?.lean === "flat" ? "flat day: no setup near either side" : "no setup for this open"} />
       )}
     </div>
   );

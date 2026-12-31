@@ -729,7 +729,9 @@ export default function NiftyChannels({ funds = null }: { funds?: number | null 
   }
   // Tomorrow: the picked opening's first call, confirmed by today's whole-day OI, breadth and volume.
   let cfTomorrow: typeof cfToday = null;
-  const tc = tomorrowCalls[0];
+  // Two-sided (flat day): lead with the side today's OI, breadth and volume back most.
+  const metOf = (t: { side: "up" | "down" }) => confirmations(t.side, snap, feed.movers).filter((c) => c.ok).length;
+  const tc = [...tomorrowCalls].sort((a, b) => metOf(b) - metOf(a))[0];
   if (cf && tomorrow) {
     if (tc) {
       const conf = confirmations(tc.side, snap, feed.movers);
