@@ -58,11 +58,15 @@ export default function OiTimeline({
   series,
   spot,
   niftyToken,
+  loading,
+  onRefresh,
 }: {
   rows: StrikeRow[];
   series: Record<number, Series>;
   spot: number;
   niftyToken: number;
+  loading: boolean;
+  onRefresh: () => void;
 }) {
   const [win, setWin] = useState<Win>("15");
   const scroller = useRef<HTMLDivElement>(null);
@@ -160,12 +164,17 @@ export default function OiTimeline({
     <section className="card stack" style={{ gap: 14 }}>
       <div className="card-head">
         <h3 style={{ margin: 0, fontSize: 16 }}>OI through the day</h3>
-        <div className="seg" role="tablist" aria-label="Window">
-          {WINS.map(([w, label]) => (
-            <button key={w} role="tab" aria-selected={win === w} onClick={() => setWin(w)}>
-              {label}
-            </button>
-          ))}
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <div className="seg" role="tablist" aria-label="Window">
+            {WINS.map(([w, label]) => (
+              <button key={w} role="tab" aria-selected={win === w} onClick={() => setWin(w)}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <button className="btn btn-sm" onClick={onRefresh} disabled={loading}>
+            {loading ? "Refreshing…" : "Refresh"}
+          </button>
         </div>
       </div>
 

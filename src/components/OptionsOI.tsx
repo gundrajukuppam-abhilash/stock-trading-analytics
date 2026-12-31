@@ -70,6 +70,7 @@ export default function OptionsOI() {
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const candleRun = useRef(0);
+  const orderRef = useRef<number[]>([]);
 
   const loadChain = useCallback(async (exp: string) => {
     setBusy(true);
@@ -129,6 +130,7 @@ export default function OptionsOI() {
     const tokens = tokenKey.split(",").map(Number);
     const mid = tokens.length / 2;
     const order = tokens.map((t, i) => ({ t, d: Math.abs(i - mid) })).sort((a, b) => a.d - b.d).map((x) => x.t);
+    orderRef.current = order;
     loadCandles(order);
     // Reload just after each 5-min candle closes (hh:m0:20, hh:m5:20), so the grid streams with the market.
     let id: ReturnType<typeof setTimeout>;
@@ -275,7 +277,17 @@ export default function OptionsOI() {
         </div>
       )}
 
-      <OiTimeline rows={rows} series={series} spot={chain.spot} niftyToken={NIFTY_TOKEN} />
+      <OiTimeline
+        rows={rows}
+        series={series}
+        spot={chain.spot}
+        niftyToken={NIFTY_TOKEN}
+        loading={!!progress}
+        onRefresh={() => {
+          loadChain(expiry);
+          loadCandles(orderRef.current);
+        }}
+      />
 
       <div className="oi-two">
         <section className="card">
