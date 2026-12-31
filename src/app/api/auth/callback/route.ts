@@ -17,7 +17,7 @@ export async function GET(req: NextRequest) {
   try {
     const data = await createSession(requestToken);
     const expiresAt = nextKiteExpiry();
-    const res = NextResponse.redirect(new URL("/dashboard", appUrl));
+    const res = NextResponse.redirect(new URL("/", appUrl));
     res.cookies.set(
       SESSION_COOKIE,
       seal({ accessToken: data.access_token, userId: data.user_id, userName: data.user_name, expiresAt }),

@@ -7,6 +7,7 @@ import type { KiteHolding, KiteMargins, KiteOrder, KitePosition, KiteProfile, Ki
 import { mergeTrades, parseConsoleTradebook } from "@/lib/tradebook";
 import type { Trade } from "@/lib/types";
 import AccountTab from "./AccountTab";
+import HomeTab, { Lock, type Mode } from "./HomeTab";
 import AlgoTab from "./AlgoTab";
 import SignalsTab from "./SignalsTab";
 import AnalysisTab from "./AnalysisTab";
@@ -23,7 +24,11 @@ export interface Overview {
   trades: KiteTrade[];
 }
 
-type Tab = "analysis" | "account" | "trades" | "signals" | "algo" | "nifty";
+type Tab = "home" | "analysis" | "account" | "trades" | "signals" | "algo" | "nifty";
+export type { Tab as DashboardTab };
+
+/** Screens that need a Zerodha login; guests see a short locked page instead. */
+const LOCKED: Tab[] = ["signals", "algo", "analysis", "account", "trades"];
 
 const initials = (name: string) =>
   name
@@ -36,16 +41,35 @@ const initials = (name: string) =>
 const TAB_STORE = "tl_tab";
 const storageKey = (userId: string) => `tradelens:trades:${userId}`;
 
-export default function Dashboard({ demo, userId, userName }: { demo: boolean; userId: string; userName: string }) {
-  const [tab, setTab] = useState<Tab>("nifty");
+export default function Dashboard({
+  mode,
+  userId = "",
+  userName = "",
+  initialTab,
+  error,
+}: {
+  mode: Mode;
+  userId?: string;
+  userName?: string;
+  /** Opens on this screen instead of the last one used. */
+  initialTab?: Tab;
+  error?: string;
+}) {
+  const demo = mode === "demo";
+  const guest = mode === "guest";
+  const [tab, setTab] = useState<Tab>(initialTab ?? "home");
   const [moreOpen, setMoreOpen] = useState(false);
+  /** Bumped to remount Nifty analysis on a section picked from Home. */
+  const [niftyKey, setNiftyKey] = useState(0);
   useEffect(() => {
     try {
+      if (initialTab) return;
       const saved = localStorage.getItem(TAB_STORE) as Tab | null;
       if (saved && saved in HEADS) setTab(saved);
     } catch {
       /* private mode */
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // Mounted on first visit (that starts the scan), then kept so results survive tab switches.
   const [signalsSeen, setSignalsSeen] = useState(false);
@@ -57,7 +81,7 @@ export default function Dashboard({ demo, userId, userName }: { demo: boolean; u
 
   // Live data from Kite.
   const loadOverview = useCallback(async () => {
-    if (demo) return;
+    if (demo || guest) return;
     setOverviewError(null);
     const res = await fetch("/api/kite/overview", { cache: "no-store" });
     if (res.status === 401) {
@@ -67,7 +91,7 @@ export default function Dashboard({ demo, userId, userName }: { demo: boolean; u
     const json = await res.json();
     if (!res.ok) setOverviewError(json.error ?? "Could not load data from Zerodha");
     else setOverview(json);
-  }, [demo]);
+  }, [demo, guest]);
 
   useEffect(() => {
     loadOverview();
@@ -127,6 +151,28 @@ export default function Dashboard({ demo, userId, userName }: { demo: boolean; u
     }
   };
   const head = HEADS[tab];
+  const locked = guest && LOCKED.includes(tab);
+  const hour = Number(new Date(Date.now() + 19800_000).toISOString().slice(11, 13));
+  const first = userName.split(/\s+/)[0] || userName;
+  const title =
+    tab === "home" ? (guest ? "Nifty today" : `Good ${hour < 12 ? "morning" : hour < 17 ? "afternoon" : "evening"}${first ? `, ${first}` : ""}`) : head.title;
+  /** Opens Nifty analysis on one of its sections. */
+  const goNifty = (section: "channels" | "moves") => {
+    try {
+      localStorage.setItem("tl_nifty_section", section);
+    } catch {
+      /* private mode */
+    }
+    setNiftyKey((k) => k + 1);
+    go("nifty");
+  };
+  const navItem = ([k, label, icon]: [Tab, string, IconName]) => (
+    <button key={k} className="nav-item" aria-current={tab === k ? "page" : undefined} onClick={() => go(k)}>
+      <Icon name={icon} />
+      {label}
+      {guest && LOCKED.includes(k) ? <Lock /> : k === "signals" ? <span className="count">50</span> : null}
+    </button>
+  );
 
   return (
     <div className="shell">
@@ -134,31 +180,34 @@ export default function Dashboard({ demo, userId, userName }: { demo: boolean; u
         <a className="brand" href="/">
           TradeLens
         </a>
+        {navItem(["home", "Home", "home"])}
         <div className="nav-group">Markets</div>
-        {NAV.slice(0, 3).map(([k, label, icon]) => (
-          <button key={k} className="nav-item" aria-current={tab === k ? "page" : undefined} onClick={() => go(k)}>
-            <Icon name={icon} />
-            {label}
-            {k === "signals" ? <span className="count">50</span> : null}
-          </button>
-        ))}
-        <div className="nav-group gap">My account</div>
-        {NAV.slice(3).map(([k, label, icon]) => (
-          <button key={k} className="nav-item" aria-current={tab === k ? "page" : undefined} onClick={() => go(k)}>
-            <Icon name={icon} />
-            {label}
-          </button>
-        ))}
-        <div className="nav-user">
-          <span className="avatar" aria-hidden="true">
-            {initials(userName)}
-          </span>
-          <span className="who" title={userName}>
-            <strong>{userId}</strong>
-            <span>{demo ? "Demo data" : "Zerodha"}</span>
-          </span>
-          <AuthButton demo={demo} />
-        </div>
+        {NAV.slice(0, 3).map(navItem)}
+        <div className="nav-group gap">{guest ? "My account · Zerodha" : "My account"}</div>
+        {NAV.slice(3).map(navItem)}
+        {guest ? (
+          <div className="nav-guest">
+            <strong>Guest</strong>
+            <span>Prices can lag about a minute. Login adds live Kite data.</span>
+            <a className="btn btn-primary" href="/api/auth/login">
+              Login with Zerodha
+            </a>
+            <a className="small" href="/dashboard?demo=1">
+              Try with demo data
+            </a>
+          </div>
+        ) : (
+          <div className="nav-user">
+            <span className="avatar" aria-hidden="true">
+              {initials(userName)}
+            </span>
+            <span className="who" title={userName}>
+              <strong>{userId}</strong>
+              <span>{demo ? "Demo data" : "Zerodha · live"}</span>
+            </span>
+            <AuthButton demo={demo} />
+          </div>
+        )}
       </nav>
 
       <div className="shell-main">
@@ -166,96 +215,167 @@ export default function Dashboard({ demo, userId, userName }: { demo: boolean; u
           <a className="brand" href="/">
             TradeLens
           </a>
-          <button className="m-avatar" aria-label="Account" onClick={() => go("account")}>
-            {initials(userName)}
-          </button>
+          {guest ? (
+            <a className="btn btn-sm btn-primary" href="/api/auth/login">
+              Login
+            </a>
+          ) : (
+            <button className="m-avatar" aria-label="Account" onClick={() => go("account")}>
+              {initials(userName)}
+            </button>
+          )}
         </header>
         <main className="page">
+          {error ? <div className="alert">{error}</div> : null}
           <div className="page-head">
             <div>
               <div className="kicker">
                 {head.kicker}
                 {demo ? <span className="badge sample">Demo data</span> : null}
               </div>
-              <h1>{head.title}</h1>
-              <p>{head.sub}</p>
+              <h1>{title}</h1>
+              <p>
+                {head.sub}
+                <span className="status-line">
+                  <span className="sep"> · </span>
+                  {guest ? <span className="amber">Guest · prices may lag</span> : demo ? "Demo data" : "Live prices from Kite"}
+                </span>
+              </p>
             </div>
+            {tab === "home" && guest ? (
+              <div className="actions hide-sm">
+                <a className="btn" href="/api/auth/login">
+                  Login with Zerodha
+                </a>
+              </div>
+            ) : null}
           </div>
 
-          {tab === "analysis" && (
-            <div className="stack">
-              <Upload
-                demo={demo}
-                tradeCount={allTrades.length}
-                onFiles={handleFiles}
-                onClear={() => saveUploaded([])}
-              />
-              {loaded && <AnalysisTab trades={allTrades} />}
-            </div>
+          {locked ? (
+            <LockedScreen tab={tab} onFree={() => goNifty("channels")} />
+          ) : (
+            <>
+              {tab === "home" && (
+                <HomeTab
+                  mode={mode}
+                  positions={overview?.positions?.net ?? null}
+                  margins={overview?.margins ?? null}
+                  openSetups={() => goNifty("channels")}
+                  openMoving={() => goNifty("moves")}
+                />
+              )}
+              {tab === "analysis" && (
+                <div className="stack">
+                  <Upload demo={demo} tradeCount={allTrades.length} onFiles={handleFiles} onClear={() => saveUploaded([])} />
+                  {loaded && <AnalysisTab trades={allTrades} />}
+                </div>
+              )}
+              {tab === "account" &&
+                (overviewError ? (
+                  <div className="card">
+                    <p className="neg">{overviewError}</p>
+                    <button className="btn" onClick={loadOverview}>
+                      Retry
+                    </button>
+                  </div>
+                ) : overview ? (
+                  <AccountTab overview={overview} onRefresh={demo ? undefined : loadOverview} />
+                ) : (
+                  <div className="empty">Loading your account from Zerodha…</div>
+                ))}
+              {tab === "trades" && <TradesTab trades={allTrades} />}
+            </>
           )}
-          {tab === "account" &&
-            (overviewError ? (
-              <div className="card">
-                <p className="neg">{overviewError}</p>
-                <button className="btn" onClick={loadOverview}>
-                  Retry
-                </button>
-              </div>
-            ) : overview ? (
-              <AccountTab overview={overview} onRefresh={demo ? undefined : loadOverview} />
-            ) : (
-              <div className="empty">Loading your account from Zerodha…</div>
-            ))}
-          {tab === "trades" && <TradesTab trades={allTrades} />}
-          {signalsSeen && (
+          {signalsSeen && !guest && (
             <div hidden={tab !== "signals"}>
               <SignalsTab demo={demo} />
             </div>
           )}
           {/* Kept mounted so a running paper-trading session survives tab switches. */}
-          <div hidden={tab !== "algo"}>
-            <AlgoTab demo={demo} />
-          </div>
-          {tab === "nifty" && <NiftyTab funds={overview?.margins?.equity?.net ?? null} />}
+          {!guest && (
+            <div hidden={tab !== "algo"}>
+              <AlgoTab demo={demo} />
+            </div>
+          )}
+          {tab === "nifty" && <NiftyTab key={niftyKey} funds={overview?.margins?.equity?.net ?? null} />}
         </main>
       </div>
 
       <div className="more-sheet" data-open={moreOpen} role="menu">
-        <button className="nav-item" role="menuitem" aria-current={tab === "account" ? "page" : undefined} onClick={() => go("account")}>
-          <Icon name="account" />
-          Account &amp; positions
-        </button>
-        <button className="nav-item" role="menuitem" aria-current={tab === "trades" ? "page" : undefined} onClick={() => go("trades")}>
-          <Icon name="log" />
-          Trade log
-        </button>
+        {(
+          [
+            ["analysis", "P&L analysis", "pnl"],
+            ["account", "Account & positions", "account"],
+            ["trades", "Trade log", "log"],
+          ] as [Tab, string, IconName][]
+        ).map(([k, label, icon]) => (
+          <button key={k} className="nav-item" role="menuitem" aria-current={tab === k ? "page" : undefined} onClick={() => go(k)}>
+            <Icon name={icon} />
+            {label}
+            {guest ? <Lock /> : null}
+          </button>
+        ))}
         <div className="nav-item" style={{ cursor: "default" }}>
-          <span className="muted">{userId}</span>
+          <span className="muted">{guest ? "Guest" : userId}</span>
           <span style={{ marginLeft: "auto" }}>
-            <AuthButton demo={demo} />
+            <AuthButton demo={demo || guest} />
           </span>
         </div>
       </div>
       <nav className="bottomnav" aria-label="Main">
         {(
           [
+            ["home", "Home", "home"],
             ["nifty", "Nifty", "nifty"],
             ["signals", "Signals", "signals"],
             ["algo", "Algo", "algo"],
-            ["analysis", "P&L", "pnl"],
           ] as [Tab, string, IconName][]
         ).map(([k, label, icon]) => (
           <button key={k} aria-current={tab === k ? "page" : undefined} onClick={() => go(k)}>
             <Icon name={icon} />
-            {label}
+            <span className="bn-label">
+              {label}
+              {guest && LOCKED.includes(k) ? <Lock size={10} /> : null}
+            </span>
           </button>
         ))}
-        <button aria-current={tab === "account" || tab === "trades" ? "page" : undefined} aria-expanded={moreOpen} onClick={() => setMoreOpen((o) => !o)}>
+        <button aria-current={tab === "account" || tab === "trades" || tab === "analysis" ? "page" : undefined} aria-expanded={moreOpen} onClick={() => setMoreOpen((o) => !o)}>
           <Icon name="more" />
           More
         </button>
       </nav>
     </div>
+  );
+}
+
+const LOCK_TEXT: Partial<Record<Tab, string>> = {
+  signals: "Scans all 50 Nifty stocks for Buy CE and Buy PE setups, using live prices from your Kite account.",
+  algo: "Runs the channel strategy live or on paper, and backtests it, using your Kite account.",
+  analysis: "Win rate, charges and drawdowns from your Zerodha trades.",
+  account: "Your funds, holdings, positions and orders, live from Kite.",
+  trades: "Every closed trade from your Zerodha account, with charges.",
+};
+
+function LockedScreen({ tab, onFree }: { tab: Tab; onFree: () => void }) {
+  return (
+    <section className="card locked-screen">
+      <span className="locked-icon">
+        <Lock size={26} />
+      </span>
+      <h2>{HEADS[tab].kicker} needs your Zerodha login</h2>
+      <p className="muted">{LOCK_TEXT[tab]}</p>
+      <div className="actions">
+        <a className="btn btn-primary btn-lg" href="/api/auth/login">
+          Login with Zerodha
+        </a>
+        <a className="btn btn-lg" href="/dashboard?demo=1">
+          See it with demo data
+        </a>
+      </div>
+      <button className="linkish small" onClick={onFree}>
+        Or open Nifty analysis, no login needed →
+      </button>
+    </section>
   );
 }
 
@@ -273,8 +393,9 @@ function AuthButton({ demo }: { demo: boolean }) {
   );
 }
 
-type IconName = "nifty" | "signals" | "algo" | "pnl" | "account" | "log" | "more";
+type IconName = "home" | "nifty" | "signals" | "algo" | "pnl" | "account" | "log" | "more";
 const ICON_PATHS: Record<IconName, React.ReactNode> = {
+  home: <path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" />,
   nifty: <path d="M3 3v18h18M7 14l4-4 3 3 5-6" />,
   signals: <path d="M13 2 4 14h7l-1 8 9-12h-7z" />,
   algo: (
@@ -316,6 +437,7 @@ const NAV: [Tab, string, IconName][] = [
 ];
 
 const HEADS: Record<Tab, { kicker: string; title: string; sub: string }> = {
+  home: { kicker: "Home", title: "Home", sub: "Nifty now, today's call and your day" },
   nifty: { kicker: "Nifty analysis", title: "Nifty 50", sub: "What's moving the index right now, and today's trade setups" },
   signals: { kicker: "Signals", title: "Nifty 50 scan", sub: "Algo strategy on the index and all 50 stocks · calls are Buy CE or Buy PE only" },
   algo: { kicker: "Algo trading", title: "Auto-trade the channel strategy", sub: "Paper trade it live, backtest it, and tune the rules" },
