@@ -17,6 +17,7 @@ import {
 } from "@/lib/nifty-stats";
 import { ReturnHistogram, YearlySigma } from "./charts";
 import NiftyChannels from "./NiftyChannels";
+import OptionsOI from "./OptionsOI";
 import WhatsMoving from "./WhatsMoving";
 
 const KINDS: PeriodKind[] = ["day", "week", "month"];
@@ -41,10 +42,11 @@ function when(m: Move, kind: PeriodKind): string {
   return `Week of ${fmtDate(m.start)}`;
 }
 
-type Section = "moves" | "channels";
+type Section = "moves" | "channels" | "oi";
 const SECTIONS: [Section, string][] = [
   ["moves", "What's moving"],
   ["channels", "Trade setups"],
+  ["oi", "Options OI"],
 ];
 
 const SECTION_STORE = "tl_nifty_section";
@@ -53,7 +55,7 @@ export default function NiftyTab({ funds = null }: { funds?: number | null }) {
   const [bars, setBars] = useState<DailyBar[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [section, setSectionState] = useState<Section>("moves");
-  // Opens where you left off; a link can ask for a section with ?tab=channels or ?tab=moves.
+  // Opens where you left off; a link can ask for a section with ?tab=channels, ?tab=moves or ?tab=oi.
   const setSection = (v: Section) => {
     setSectionState(v);
     try {
@@ -124,6 +126,7 @@ export default function NiftyTab({ funds = null }: { funds?: number | null }) {
         </>
       )}
       {section === "channels" && <NiftyChannels funds={funds} />}
+      {section === "oi" && <OptionsOI />}
     </div>
   );
 }
