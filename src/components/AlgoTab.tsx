@@ -49,7 +49,7 @@ export default function AlgoTab({ demo }: { demo: boolean }) {
 
   return (
     <div className="stack">
-      <div className="card" style={{ borderLeft: "4px solid var(--accent)" }}>
+      <div className="card callout">
         <strong>Simulation only — no real orders are placed.</strong>{" "}
         <span className="muted">
           Backtests use past prices; paper trading logs the orders the strategy <em>would</em> place on live prices.

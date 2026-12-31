@@ -25,6 +25,14 @@ export interface Overview {
 
 type Tab = "analysis" | "account" | "trades" | "signals" | "algo" | "nifty";
 
+const initials = (name: string) =>
+  name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0]!.toUpperCase())
+    .join("") || "?";
+
 const storageKey = (userId: string) => `tradelens:trades:${userId}`;
 
 export default function Dashboard({ demo, userId, userName }: { demo: boolean; userId: string; userName: string }) {
@@ -108,8 +116,11 @@ export default function Dashboard({ demo, userId, userName }: { demo: boolean; u
           </a>
           {demo ? <span className="badge">Demo data</span> : null}
           <span className="spacer" />
-          <span className="muted small">
-            {userName} · {userId}
+          <span className="user-chip" title={`${userName} · ${userId}`}>
+            <span className="hide-sm">{userId}</span>
+            <span className="avatar" aria-hidden="true">
+              {initials(userName)}
+            </span>
           </span>
           {demo ? (
             <a className="btn btn-sm btn-primary" href="/api/auth/login">

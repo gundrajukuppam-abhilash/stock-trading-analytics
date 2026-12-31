@@ -201,7 +201,7 @@ function SummaryCard({ kind, stats, price }: { kind: PeriodKind; stats: MoveStat
         <span className="muted small">{stats.n.toLocaleString("en-IN")} {noun}s</span>
       </div>
       <div className="label muted small">Standard deviation (1σ)</div>
-      <div style={{ fontSize: 26, fontWeight: 650, letterSpacing: "-0.01em" }}>{pct(stats.stdev, 2)}</div>
+      <div className="stat-big">{pct(stats.stdev, 2)}</div>
       <div className="muted small" style={{ marginBottom: 12 }}>
         ≈ ±{pts(stats.stdev * price)} points at today&apos;s level
       </div>
@@ -230,7 +230,7 @@ function SigmaExplainer({ kind, stats, price }: { kind: PeriodKind; stats: MoveS
   const noun = PERIOD_NOUN[kind];
   const one = stats.stdev * price;
   return (
-    <div className="card" style={{ borderLeft: "4px solid var(--accent)" }}>
+    <div className="card callout">
       <h2>What is standard deviation?</h2>
       <p style={{ marginTop: 0 }}>
         Standard deviation (σ, &ldquo;sigma&rdquo;) measures how far a typical {noun}&apos;s move lands from the average move. It is the market&apos;s
