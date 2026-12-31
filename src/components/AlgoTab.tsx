@@ -46,10 +46,24 @@ export default function AlgoTab({ demo }: { demo: boolean }) {
   }, [demo]);
 
   const locked = paper !== null;
+  const [view, setView] = useState<"live" | "backtest" | "settings">("live");
 
   return (
     <div className="stack">
-      <div className="card callout">
+      <div className="seg seg-lg" role="tablist" aria-label="Algo section">
+        {(
+          [
+            ["live", "Live"],
+            ["backtest", "Backtest"],
+            ["settings", "Settings"],
+          ] as const
+        ).map(([k, l]) => (
+          <button key={k} role="tab" aria-selected={view === k} onClick={() => setView(k)}>
+            {l}
+          </button>
+        ))}
+      </div>
+      <div className="card callout" hidden={view !== "settings"}>
         <strong>Simulation only — no real orders are placed.</strong>{" "}
         <span className="muted">
           Backtests use past prices; paper trading logs the orders the strategy <em>would</em> place on live prices.
@@ -58,11 +72,16 @@ export default function AlgoTab({ demo }: { demo: boolean }) {
         </span>
       </div>
 
-      <StrategyForm symbol={symbol} setSymbol={setSymbol} cfg={cfg} setCfg={setCfg} locked={locked} />
-
-      <div className="grid" style={{ gridTemplateColumns: "1fr" }}>
+      <div hidden={view !== "settings"}>
+        <StrategyForm symbol={symbol} setSymbol={setSymbol} cfg={cfg} setCfg={setCfg} locked={locked} />
+      </div>
+      <div hidden={view !== "backtest"}>
         <Backtest symbol={symbol} cfg={cfg} demo={demo} />
+      </div>
+      <div hidden={view !== "live"}>
         <PaperTrading
+          symbol={symbol}
+          onSettings={() => setView("settings")}
           demo={demo}
           session={paper}
           onStart={() => {
@@ -314,7 +333,11 @@ function PaperTrading({
   session,
   onStart,
   onStop,
+  symbol,
+  onSettings,
 }: {
+  symbol: string;
+  onSettings: () => void;
   demo: boolean;
   session: PaperSession | null;
   onStart: () => void;
@@ -382,47 +405,94 @@ function PaperTrading({
   const open = trades.find((t) => t.exitReason === "open");
   const unrealised = open && lastPrice !== null ? (open.direction === "LONG" ? lastPrice - open.entryPrice : open.entryPrice - lastPrice) * open.quantity : 0;
 
+  const closed = trades.filter((t) => t.exitReason !== "open");
   return (
-    <div className="card">
-      <div className="card-head">
-        <h2>Paper trading</h2>
-        {session ? (
-          <button className="btn btn-sm" onClick={onStop}>
+    <div className="stack">
+      {session ? (
+        <div className="algo-status">
+          <span className="live-dot" aria-hidden />
+          <div style={{ minWidth: 0 }}>
+            <strong className="pos">Running · paper · {session.symbol.replace(/^NSE:/, "")}</strong>
+            <div className="muted small">
+              Started {fmtTime(demo && replay.current ? replay.current.startedAt : session.startedAt)}
+              {asOf && <> · {demo ? "replay at" : "updated"} {fmtTime(asOf)}</>}
+              {lastPrice !== null && <> · LTP {lastPrice.toFixed(2)}</>}
+              {finished && <> · replay finished</>}
+            </div>
+          </div>
+          <span className="spacer" />
+          <button className="btn btn-danger" onClick={onStop}>
             Stop
           </button>
-        ) : (
-          <button className="btn btn-primary btn-sm" onClick={onStart}>
+        </div>
+      ) : (
+        <div className="algo-status idle">
+          <div style={{ minWidth: 0 }}>
+            <strong>Stopped</strong>
+            <div className="muted small">
+              {demo
+                ? "Replays the last 3 sessions of synthetic prices, two 15-minute candles per second, and logs the orders the strategy would place."
+                : `Checks live prices every minute while this page is open and logs the orders the strategy would place on ${symbol.replace(/^NSE:/, "")}. Nothing is sent to Zerodha. Keep this tab open 9:15–15:30 IST.`}
+            </div>
+          </div>
+          <span className="spacer" />
+          <button className="btn" onClick={onSettings}>
+            Settings
+          </button>
+          <button className="btn btn-primary" onClick={onStart}>
             Start paper trading
           </button>
-        )}
-      </div>
-      {!session ? (
-        <p className="muted" style={{ margin: 0 }}>
-          {demo
-            ? "Replays the last 3 sessions of synthetic prices, two 15-minute candles per second, and logs the orders the strategy would place."
-            : "Checks live prices every minute while this page is open and logs the orders the strategy would place from now on. Nothing is sent to Zerodha. Keep this tab open during market hours (9:15–15:30 IST)."}
-        </p>
-      ) : (
-        <div className="stack">
-          <div className="muted small">
-            {session.symbol} · started {fmtTime(demo && replay.current ? replay.current.startedAt : session.startedAt)}
-            {asOf && <> · {demo ? "replay at" : "updated"} {fmtTime(asOf)}</>}
-            {lastPrice !== null && <> · LTP {lastPrice.toFixed(2)}</>}
-            {finished && <> · replay finished</>}
-          </div>
-          {error && <p className="neg">{error}</p>}
-          <div className="tiles">
-            <Tile label="Realised (gross)" value={inrSigned(realised)} cls={pnlClass(realised)} sub={`${trades.filter((t) => t.exitReason !== "open").length} closed trades`} />
-            <Tile label="Open position" value={open ? `${open.direction === "LONG" ? "Long" : "Short"} ${open.quantity}` : "Flat"} sub={open ? `@ ${open.entryPrice.toFixed(2)} · SL ${open.stop} · TGT ${open.target}` : undefined} />
-            <Tile label="Unrealised" value={inrSigned(unrealised)} cls={pnlClass(unrealised)} />
-          </div>
-          {trades.length === 0 ? (
-            <div className="empty">Waiting for a setup… no signals yet{demo ? "" : " since you started"}.</div>
-          ) : (
-            <TradeTable trades={[...trades].reverse()} lastPrice={lastPrice ?? undefined} />
-          )}
         </div>
       )}
+      {error && <p className="neg">{error}</p>}
+      {session ? (
+        <>
+          <div className="tiles">
+            <Tile label="P&L (realised + open)" value={inrSigned(realised + unrealised)} cls={pnlClass(realised + unrealised)} sub={`realised ${inrSigned(realised)} · open ${inrSigned(unrealised)}`} />
+            <Tile label="Trades" value={String(trades.length)} sub={`${closed.length} closed`} />
+            <Tile label="Position" value={open ? (open.direction === "LONG" ? "Long" : "Short") : "Flat"} sub={open ? `${open.quantity} qty` : "waiting for a setup"} />
+          </div>
+          {open ? (
+            <div className="card">
+              <div className="card-head">
+                <h2>Open position</h2>
+                <span className={`num ${pnlClass(unrealised)}`} style={{ fontWeight: 700 }}>
+                  {inrSigned(unrealised)}
+                </span>
+              </div>
+              <div className="lvl-grid">
+                <div>
+                  <span>Entry</span>
+                  <strong>{open.entryPrice.toFixed(2)}</strong>
+                </div>
+                <div>
+                  <span>Stop loss</span>
+                  <strong className="neg">{open.stop}</strong>
+                </div>
+                <div>
+                  <span>Target</span>
+                  <strong className="pos">{open.target}</strong>
+                </div>
+                <div>
+                  <span>Now</span>
+                  <strong>{lastPrice?.toFixed(2) ?? "—"}</strong>
+                </div>
+              </div>
+            </div>
+          ) : null}
+          <div className="card">
+            <div className="card-head">
+              <h2>Activity</h2>
+              <span className="muted small">what the algo did</span>
+            </div>
+            {trades.length === 0 ? (
+              <div className="empty">Waiting for a setup… no signals yet{demo ? "" : " since you started"}.</div>
+            ) : (
+              <TradeTable trades={[...trades].reverse()} lastPrice={lastPrice ?? undefined} />
+            )}
+          </div>
+        </>
+      ) : null}
     </div>
   );
 }
