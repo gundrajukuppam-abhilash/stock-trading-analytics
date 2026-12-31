@@ -602,3 +602,4 @@ select { height: 36px; border: 1px solid var(--border-2); border-radius: 10px; b
   .page-head .actions.hide-sm { display: none; }
   .m-header .btn { margin-left: auto; }
 }
+.phone-alerts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
