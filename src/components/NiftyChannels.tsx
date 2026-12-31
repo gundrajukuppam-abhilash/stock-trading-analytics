@@ -42,6 +42,9 @@ import { bothCalls, type GapKind, gapStats, nextSession, type ScenarioTrade, tom
 import { NIFTY, NIFTY50_STOCKS, symbolOf } from "@/lib/symbols";
 import { type PanelCtx, PlanPanel, ScenarioPanel, SpreadPanel, useTraderSettings } from "./CallPlanCard";
 import { spreadFor } from "@/lib/nifty-spread";
+import { buildLevels, circled, type Level as KeyLevel, priceAction } from "@/lib/levels";
+import { LevelsPlan, type ReadItem, useStrategy } from "./LevelsPlan";
+import type { PlanCtx } from "@/lib/strategy-plans";
 import CandleChart, { type ChannelDraw } from "./CandleChart";
 import Info from "./Info";
 import { blocks as cfBlocks, confirmations, FAMILY, type Level, levelTriggers, mergeLevels, nextLevel, trimTargets, verdict, type Verdict, type Check as CfCheck, type Family } from "@/lib/confirm";
@@ -164,6 +167,7 @@ export default function NiftyChannels({ funds = null }: { funds?: number | null 
   const feed = useConfirmFeed(isNifty && (tf === "5m" || tf === "15m" || tf === "1h"));
   const [cfArm, setCfArm] = useState(false);
   useEffect(() => setCfArm(localStorage.getItem(CF_ARM) === "on"), []);
+  const [strategy, setStrategy] = useStrategy();
   const [lotSizes, setLotSizes] = useState<Record<string, number>>({});
   const [raw, setRaw] = useState<Bar15[] | null>(null);
   /** Latest traded price, streamed every few seconds while the market is open. */
@@ -461,6 +465,7 @@ export default function NiftyChannels({ funds = null }: { funds?: number | null 
 
   const sessionDay = raw && raw.length ? raw[raw.length - 1].day : null;
   const sigma = useMemo(() => (daily ? sigmaLevels(daily, sessionDay) : null), [daily, sessionDay]);
+  const sigmaNext = useMemo(() => (daily && sessionDay ? sigmaLevels(daily, nextSession(sessionDay)) : null), [daily, sessionDay]);
   if (error && !raw) {
     return (
       <div className="card">
@@ -785,6 +790,56 @@ export default function NiftyChannels({ funds = null }: { funds?: number | null 
           ...(snap.ceiling ? [{ key: "oiC", from: 0, price: snap.ceiling.strike, label: `CE wall ${fmt(snap.ceiling.strike)}`, color: "var(--series-2)", dash: true }] : []),
         ]
       : [];
+  // ---- Key levels (channels, S/R, OI, σ, stock volume) + the user's strategy pick, Today and Tomorrow ----
+  const lvView = cf ? shownView : null;
+  let keyLevels: KeyLevel[] = [];
+  let planCtx: PlanCtx | null = null;
+  let readRow: ReadItem[] = [];
+  if (lvView && (lvView === "today" || !!tomorrow)) {
+    const forTomorrow = lvView === "tomorrow";
+    const at = forTomorrow ? n - 1 + Math.max(1, Math.round(900 / frame.seconds)) : n - 1;
+    const spotL = forTomorrow ? (picked?.open ?? ltp) : ltp;
+    const adr = avgDailyRange(bars, last.day) ?? 200;
+    const recent = bars.filter((b) => days.indexOf(b.day) >= days.length - 10);
+    const per15 = Math.sqrt(900 / frame.seconds);
+    const candle15 = recent.length ? (recent.reduce((a, b) => a + b.high - b.low, 0) / recent.length) * per15 : 30;
+    const hiLo = (bs: Bar15[]) => (bs.length ? { h: Math.max(...bs.map((b) => b.high)), l: Math.min(...bs.map((b) => b.low)) } : null);
+    const prev = forTomorrow ? hiLo(todayBars) : hiLo(prevBars);
+    const sg = forTomorrow ? sigmaNext?.day : sigma?.day;
+    keyLevels = buildLevels({
+      spot: spotL,
+      channels: items.map((it) => {
+        const l = lineAt(it.ch, at);
+        return { label: it.label, low: l.low, mid: l.mid, up: l.up };
+      }),
+      bars: recent,
+      pdh: prev?.h ?? null,
+      pdl: prev?.l ?? null,
+      oi: snap,
+      sigma: sg ? { ref: forTomorrow ? last.close : sg.ref, avg: sg.avg, sd: sg.sd } : null,
+      volZones: feed.movers?.volZones ?? null,
+      reach: adr,
+      prevWord: forTomorrow ? "Today's" : "Yesterday's",
+    });
+    const leanL = (forTomorrow ? tomorrowCtx.lean?.lean : ctx.lean?.lean) ?? "flat";
+    planCtx = { spot: spotL, lean: leanL, levels: keyLevels, day: forTomorrow ? (tomorrow?.day ?? nextSession(last.day)) : last.day, time: forTomorrow ? "09:15" : last.time, vol, lotSize: sized.lotSize, candle15, adr };
+    const m = feed.movers;
+    readRow = [
+      { label: "Price action", value: priceAction(bars.filter((b) => days.indexOf(b.day) >= days.length - 3)) },
+      { label: "Lean", value: leanL, tone: leanL === "positive" ? "pos" : leanL === "negative" ? "neg" : undefined },
+      { label: "OI", value: snap?.bias ? `${snap.bias.label} ${snap.bias.pct}% CE-side` : feed.loggedOut ? "log in to Kite" : "—", tone: snap?.bias?.label === "Bullish" ? "pos" : snap?.bias?.label === "Bearish" ? "neg" : undefined },
+      { label: "Stocks", value: m ? `${m.breadth.up}/50 up` : "—", tone: m ? (m.breadth.up >= 30 ? "pos" : m.breadth.down >= 30 ? "neg" : undefined) : undefined },
+      { label: "Volume", value: m?.volRatio != null ? `${m.volRatio.toFixed(1)}× usual` : "—" },
+    ];
+  }
+  const levelLines = keyLevels.map((l) => ({
+    key: `kl${l.n}`,
+    from: lvView === "tomorrow" ? nextX : Math.max(0, todayBars.length ? n - todayBars.length - start : 0),
+    price: l.price,
+    label: `${circled(l.n)} ${fmt(l.price)}`,
+    color: l.kind === "Resistance" ? "var(--loss)" : "var(--profit)",
+    dash: true,
+  }));
   const armCf = () => {
     const nextV = !cfArm;
     setCfArm(nextV);
@@ -901,7 +956,7 @@ export default function NiftyChannels({ funds = null }: { funds?: number | null 
           onPick={taps ? pick : undefined}
           draft={(taps ?? []).filter((t) => t.i >= start).map((t) => ({ i: t.i - start, price: t.price }))}
           trades={marks}
-          lines={[...sigmaLines, ...oiLines, ...(shownView === "tomorrow" ? tomorrowLines : planLines)]}
+          lines={[...sigmaLines, ...(keyLevels.length ? levelLines : oiLines), ...(shownView === "tomorrow" ? tomorrowLines : planLines)]}
           points={shownView === "tomorrow" ? gapPoints : []}
           forming={!!formingBar}
           overlay={
@@ -945,7 +1000,7 @@ export default function NiftyChannels({ funds = null }: { funds?: number | null 
                 ))}
               </div>
             </div>
-            <div className={isNifty ? "call-grid" : undefined}>
+            <div className={isNifty && !planCtx ? "call-grid" : undefined}>
             {shownView === "today" ? (
               <PlanPanel
                 today={sessionDone && today ? { ...today, open: null, blocked: null } : today}
@@ -970,7 +1025,7 @@ export default function NiftyChannels({ funds = null }: { funds?: number | null 
             ) : (
               <div className="muted small">Not enough candles for tomorrow&apos;s plan.</div>
             )}
-            {isNifty &&
+            {isNifty && !planCtx &&
               (shownView === "today"
                 ? !sessionDone && ctx.lean && <SpreadPanel spread={spreadFor(ctx.lean.lean, ltp, last.day, last.time, vol, sized.lotSize)} flat={ctx.lean.lean === "flat"} lotSize={sized.lotSize} />
                 : tomorrow && picked && tomorrowCtx.lean && (
@@ -982,6 +1037,16 @@ export default function NiftyChannels({ funds = null }: { funds?: number | null 
             )}
             {shownView === "tomorrow" && cfTomorrow && <ConfirmLine v={cfTomorrow.v} trigger={cfTomorrow.trigger} conf={cfTomorrow.conf} blk={cfTomorrow.blk} />}
           </div>
+        )}
+        {planCtx && (
+          <LevelsPlan
+            title={shownView === "tomorrow" ? "Tomorrow · levels and strategy" : sessionDone ? "Today · levels and strategy (session closed)" : "Today · levels and strategy (live)"}
+            read={readRow}
+            levels={keyLevels}
+            ctx={planCtx}
+            strategy={strategy}
+            onStrategy={setStrategy}
+          />
         )}
         {cf && shownView === "today" && <TriggerList rows={trigRows} />}
         {!cf && frame.intraday && shownView === "today" && !sessionDone && checks.length > 0 && (
