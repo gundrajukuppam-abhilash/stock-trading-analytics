@@ -44,7 +44,7 @@ import { type PanelCtx, PlanPanel, ScenarioPanel, SpreadPanel, useTraderSettings
 import { spreadFor } from "@/lib/nifty-spread";
 import { buildLevels, circled, type Level as KeyLevel, priceAction } from "@/lib/levels";
 import { LevelsPlan, type ReadItem, useStrategy } from "./LevelsPlan";
-import { planFor, type PlanCtx } from "@/lib/strategy-plans";
+import { planFor, type PlanCtx, spreadLevel } from "@/lib/strategy-plans";
 import CandleChart, { type ChannelDraw } from "./CandleChart";
 import Info from "./Info";
 import { blocks as cfBlocks, confirmations, FAMILY, type Level, levelTriggers, mergeLevels, nextLevel, trimTargets, verdict, type Verdict, type Check as CfCheck, type Family } from "@/lib/confirm";
@@ -838,20 +838,30 @@ export default function NiftyChannels({ funds = null }: { funds?: number | null 
   }
   const lineFrom = lvView === "tomorrow" ? nextX : n - start + (formingBar ? 1 : 0);
   const KIND_COLOR = { entry: "var(--accent)", stop: "var(--loss)", target: "var(--profit)" } as const;
+  // Chart stays clean: only the selected level (the one the plan sells / trades at), and the plan's own lines once tapped.
+  const selLevel = planCtx ? spreadLevel(planCtx) : null;
+  const tagOf = (price: number) => keyLevels.find((k) => Math.abs(k.price - price) <= 1);
   const stratLines =
     planCtx && planOnChart
       ? planFor(strategy, planCtx)
           .trades.filter((t) => !t.title.startsWith("OTHER SIDE"))
-          .flatMap((t, j) => t.lines.map((l, i) => ({ key: `sp${j}${i}`, from: lineFrom, price: l.price, label: `${l.label} ${fmt(l.price)}`, color: KIND_COLOR[l.kind], dash: l.kind !== "entry" })))
+          .flatMap((t, j) =>
+            t.lines.map((l, i) => {
+              const k = tagOf(l.price);
+              return { key: `sp${j}${i}`, from: lineFrom, price: l.price, label: `${k ? `${circled(k.n)} ` : ""}${l.label} ${fmt(l.price)}`, color: KIND_COLOR[l.kind], dash: l.kind !== "entry" };
+            }),
+          )
       : [];
-  const levelLines = keyLevels.map((l) => ({
-    key: `kl${l.n}`,
-    from: lvView === "tomorrow" ? nextX : Math.max(0, todayBars.length ? n - todayBars.length - start : 0),
-    price: l.price,
-    label: `${circled(l.n)} ${fmt(l.price)}`,
-    color: l.kind === "Resistance" ? "var(--loss)" : "var(--profit)",
-    dash: true,
-  }));
+  const levelLines = (selLevel ? [selLevel] : [])
+    .filter((l) => !stratLines.some((x) => Math.abs(x.price - l.price) <= 1))
+    .map((l) => ({
+      key: `kl${l.n}`,
+      from: lvView === "tomorrow" ? nextX : Math.max(0, todayBars.length ? n - todayBars.length - start : 0),
+      price: l.price,
+      label: `${circled(l.n)} ${fmt(l.price)}`,
+      color: l.kind === "Resistance" ? "var(--loss)" : "var(--profit)",
+      dash: true,
+    }));
   const armCf = () => {
     const nextV = !cfArm;
     setCfArm(nextV);
