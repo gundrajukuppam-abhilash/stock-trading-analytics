@@ -83,11 +83,24 @@ describe("volumeZones", () => {
 
 describe("plan entries need a touch of the level", () => {
   it("every plan has Entry, Target 1, Target 2, Stop loss and a touch-then-close note", () => {
-    const ctx: PlanCtx = { spot: 25259, lean: "flat", levels: buildLevels(base), day: "2027-01-01", time: "09:15", vol: 11, lotSize: 65, candle15: 40, adr: 200 };
+    const ctx: PlanCtx = { spot: 25259, lean: "flat", levels: buildLevels(base), day: "2027-01-01", time: "09:15", vol: 11, lotSize: 65, candle15: 40, adr: 200, funds: 300000, maxLots: 10 };
     for (const id of ["buy", "sell", "spread"] as const)
       for (const t of planFor(id, ctx).trades) {
         expect(t.rows.map(([k]) => k)).toEqual(["Entry", "Target 1", "Target 2", "Stop loss"]);
+        expect(t.size.text).toMatch(/lots|qty/);
         expect(t.note).toMatch(/^(Rise|Dip) to .*, then a (red|green) 15m close/);
       }
+  });
+});
+
+describe("plan sizing", () => {
+  const ctx: PlanCtx = { spot: 25259, lean: "flat", levels: buildLevels(base), day: "2027-01-01", time: "09:15", vol: 11, lotSize: 65, candle15: 40, adr: 200, funds: 300000, maxLots: 10 };
+  it("sizes buys by 1% risk and spreads by the 8–10 lot rule capped by margin", () => {
+    const buy = planFor("buy", { ...ctx, lean: "positive" }).trades[0].size;
+    expect(buy.lots).toBeGreaterThan(0);
+    expect(buy.why).toMatch(/1% of ₹3,00,000/);
+    expect(planFor("spread", ctx).trades[0].size.lots).toBe(10);
+    expect(planFor("spread", { ...ctx, funds: 30000 }).trades[0].size.lots).toBe(2);
+    expect(planFor("spread", { ...ctx, funds: 5000 }).trades[0].size.lots).toBe(0);
   });
 });

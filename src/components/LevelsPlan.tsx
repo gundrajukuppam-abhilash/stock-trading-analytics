@@ -94,7 +94,7 @@ export function LevelsPlan({
   onAt: (n: number) => void;
 }) {
   const plan = planFor(strategy, ctx);
-  const [tab, setTab] = useState<"levels" | "plan">("levels");
+  const [tab, setTab] = useState<"levels" | "plan">("plan");
   const atLevel = strategy === "spread" ? spreadLevel(ctx) : null;
   // Spot goes between the last resistance and the first support.
   const lastR = levels.filter((l) => l.price > ctx.spot).length - 1;
@@ -112,7 +112,7 @@ export function LevelsPlan({
         ))}
       </div>
       <div className="seg" role="tablist" aria-label="Levels or plan" style={{ display: "flex" }}>
-        {(["levels", "plan"] as const).map((t) => (
+        {(["plan", "levels"] as const).map((t) => (
           <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)} style={{ flex: 1 }}>
             {t === "levels" ? `Levels (${levels.length})` : "Plan"}
           </button>
@@ -210,6 +210,13 @@ export function LevelsPlan({
               <span className={`lvl ${tone ?? ""}`}>{v}</span>
             </div>
           ))}
+          <div className="lv-plan-row">
+            <span className="muted">Lots</span>
+            <span>
+              <span className={t.size.lots > 0 ? "lvl" : "warn small"}>{t.size.text}</span>
+              {t.size.why && <span className="muted small"> · {t.size.why}</span>}
+            </span>
+          </div>
           <div className="muted small">{t.note}</div>
           {t.extra && <div className="muted small">{t.extra}</div>}
         </div>
