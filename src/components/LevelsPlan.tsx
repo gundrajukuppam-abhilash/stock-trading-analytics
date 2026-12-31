@@ -32,7 +32,7 @@ export function useStrategy(): [StrategyId, (s: StrategyId) => void] {
   ];
 }
 
-function LevelRow({ l, spotAfter }: { l: Level; spotAfter?: number }) {
+function LevelRow({ l, spotAfter, now }: { l: Level; spotAfter?: number; now: string }) {
   const res = l.kind === "Resistance";
   return (
     <>
@@ -60,7 +60,7 @@ function LevelRow({ l, spotAfter }: { l: Level; spotAfter?: number }) {
       <div className="lv-why muted small">{l.sources.map((s) => s.why).join(" · ")}</div>
       {spotAfter != null && (
         <div className="lv-now">
-          <span>NOW</span> {lv(spotAfter)}
+          <span>{now}</span> {lv(spotAfter)}
         </div>
       )}
     </>
@@ -76,6 +76,7 @@ export function LevelsPlan({
   onStrategy,
   onChart,
   onToggleChart,
+  gap,
 }: {
   title: string;
   read: ReadItem[];
@@ -86,10 +87,15 @@ export function LevelsPlan({
   /** Whether the picked strategy's lines are on the chart. */
   onChart: boolean;
   onToggleChart: (on: boolean) => void;
+  /** Tomorrow: the opening scenario (gap up / flat / gap down) the plan is for. */
+  gap?: { options: { kind: string; label: string; sub: string }[]; pick: string; onPick: (k: string) => void };
 }) {
   const plan = planFor(strategy, ctx);
   // Spot goes between the last resistance and the first support.
   const lastR = levels.filter((l) => l.price > ctx.spot).length - 1;
+  const now = gap ? "OPEN" : "NOW";
+  const stratLabel = STRATEGIES.find((x) => x.id === strategy)?.label ?? "";
+  const gapLabel = gap?.options.find((o) => o.kind === gap.pick)?.label;
   return (
     <div className="card lv">
       <div className="call-kicker">{title}</div>
@@ -105,17 +111,34 @@ export function LevelsPlan({
         <div className="lv-list">
           {lastR < 0 && (
             <div className="lv-now">
-              <span>NOW</span> {lv(ctx.spot)}
+              <span>{now}</span> {lv(ctx.spot)}
             </div>
           )}
           {levels.map((l, i) => (
-            <LevelRow key={l.n} l={l} spotAfter={i === lastR ? ctx.spot : undefined} />
+            <LevelRow key={l.n} l={l} now={now} spotAfter={i === lastR ? ctx.spot : undefined} />
           ))}
         </div>
       ) : (
         <div className="muted small">No levels yet.</div>
       )}
-      <div className="lv-head muted small">2 · Pick a strategy</div>
+      <details className="lv-acc" open>
+        <summary>
+          <span className="muted small">2 · PLAN</span> <b>{[gapLabel, stratLabel].filter(Boolean).join(" · ")}</b>
+        </summary>
+      {gap && (
+        <>
+          <div className="muted small">Opening</div>
+          <div className="seg" role="tablist" aria-label="Opening scenario" style={{ display: "flex" }}>
+            {gap.options.map((o) => (
+              <button key={o.kind} role="tab" aria-selected={gap.pick === o.kind} onClick={() => gap.onPick(o.kind)} style={{ flex: 1, padding: "3px 6px", lineHeight: 1.25 }}>
+                <div style={{ fontSize: 12 }}>{o.label}</div>
+                <div style={{ fontSize: 10, fontWeight: 400 }}>{o.sub}</div>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+      <div className="muted small">Strategy</div>
       <div className="lv-picks" role="radiogroup" aria-label="Strategy">
         {STRATEGIES.map((s) => (
           <button key={s.id} role="radio" aria-checked={strategy === s.id} className={`btn btn-sm${strategy === s.id ? " on" : ""}`} onClick={() => {
@@ -149,6 +172,7 @@ export function LevelsPlan({
         </div>
       ))}
       <div className="muted small">Nifty index levels · {plan.expiry} expiry · check premiums on Kite</div>
+      </details>
     </div>
   );
 }

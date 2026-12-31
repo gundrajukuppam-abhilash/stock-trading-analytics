@@ -508,3 +508,9 @@ select { height: 36px; border: 1px solid var(--border-2); border-radius: 10px; b
 .lv-plan { border: 1px solid var(--border); background: var(--surface-0); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
 .lv-plan-head { display: flex; flex-direction: column; gap: 2px; margin-bottom: 4px; }
 .lv-plan-row { display: grid; grid-template-columns: 90px 1fr; gap: 8px; font-size: 13px; }
+.lv-acc { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--border); padding-top: 8px; margin-top: 4px; }
+.lv-acc[open] > * + * { margin-top: 8px; }
+.lv-acc > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; }
+.lv-acc > summary::-webkit-details-marker { display: none; }
+.lv-acc > summary::after { content: "▾"; margin-left: auto; color: var(--text-2); }
+.lv-acc:not([open]) > summary::after { content: "▸"; }

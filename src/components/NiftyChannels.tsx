@@ -800,7 +800,7 @@ export default function NiftyChannels({ funds = null }: { funds?: number | null 
   if (lvView && (lvView === "today" || !!tomorrow)) {
     const forTomorrow = lvView === "tomorrow";
     const at = forTomorrow ? n - 1 + Math.max(1, Math.round(900 / frame.seconds)) : n - 1;
-    const spotL = ltp;
+    const spotL = forTomorrow ? (picked?.open ?? ltp) : ltp;
     const adr = avgDailyRange(bars, last.day) ?? 200;
     const recent = bars.filter((b) => days.indexOf(b.day) >= days.length - 10);
     const per15 = Math.sqrt(900 / frame.seconds);
@@ -1058,6 +1058,19 @@ export default function NiftyChannels({ funds = null }: { funds?: number | null 
             onStrategy={setStrategy}
             onChart={planOnChart}
             onToggleChart={setPlanOnChart}
+            gap={
+              shownView === "tomorrow" && stats
+                ? {
+                    options: [
+                      { kind: "up", label: "Gap up", sub: `+${(stats.up.typical * 100).toFixed(2)}%` },
+                      { kind: "flat", label: "Flat", sub: "±0.2%" },
+                      { kind: "down", label: "Gap down", sub: `−${Math.abs(stats.down.typical * 100).toFixed(2)}%` },
+                    ],
+                    pick: gapPick,
+                    onPick: (k) => setGapPick(k as GapKind),
+                  }
+                : undefined
+            }
           />
         )}
         {cf && shownView === "today" && <TriggerList rows={trigRows} />}
