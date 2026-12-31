@@ -49,7 +49,12 @@ export interface Trade {
   tone: "pos" | "neg" | "neutral";
   /** e.g. "Sell 25300 CE · Buy 25500 CE". */
   legs: string;
+  /** Always Entry, Target 1, Target 2, Stop loss (Nifty levels). */
   rows: [string, string, ("pos" | "neg")?][];
+  /** When the entry counts, one short line. */
+  note: string;
+  /** Lots, booking and credit for option-selling plans. */
+  extra?: string;
   /** Lines to draw on the chart when the user picks this strategy. */
   lines: { label: string; price: number; kind: "entry" | "stop" | "target" }[];
 }
@@ -110,23 +115,35 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
   const out: Plan = { trades: [], fit, expiry };
   const [lotA, lotB] = SPREAD_LOTS;
 
+  const below = (p: number) => c.levels.filter((l) => l.price < p).sort((a, b) => b.price - a.price);
+  const above = (p: number) => c.levels.filter((l) => l.price > p).sort((a, b) => a.price - b.price);
+  const at = (p: number) => {
+    const l = c.levels.find((x) => Math.abs(x.price - p) <= 1);
+    return l ? `${lv(p)} ${circled(l.n)}` : lv(p);
+  };
+  const four = (entry: string, t1: string, t2: string, stop: string): Trade["rows"] => [
+    ["Entry", entry],
+    ["Target 1", t1, "pos"],
+    ["Target 2", t2, "pos"],
+    ["Stop loss", stop, "neg"],
+  ];
+  const sellExtra = (cr: number | null) =>
+    `${lotA}–${lotB} lots × ${c.lotSize} · book ${k(SPREAD_BOOK[0])}–${k(SPREAD_BOOK[1])} · max stop ${k(SPREAD_STOP)}` +
+    (cr != null && c.lotSize > 0 ? ` · credit ≈ ${cr.toFixed(0)} pts (${rs(cr * c.lotSize * lotB)} at ${lotB} lots)` : "");
+
   const buyCe = () => {
     if (!s1) return;
     const entry = s1.price + 5;
     const stop = s1.price - buf;
     const t1 = r1?.price ?? entry + (entry - stop) * 1.5;
-    const t2 = Math.min(r2?.price ?? t1, entry + half);
+    const t2 = Math.max(t1, Math.min(r2?.price ?? t1, entry + half));
     out.trades.push({
       title: "BUY CE",
       tone: "pos",
       legs: `Buy NIFTY ${up50(entry)} CE`,
-      lines: [{ label: "Buy CE", price: entry, kind: "entry" }, { label: "SL", price: stop, kind: "stop" }, { label: "T1", price: t1, kind: "target" }, { label: "T2", price: Math.max(t1, t2), kind: "target" }],
-      rows: [
-        ["Enter", `price dips to ${tag(s1)}, then a green 15m close above ${lv(entry)}`],
-        ["Stop", `15m close below ${lv(stop)}`, "neg"],
-        ["T1", `${lv(t1)}${r1 ? ` ${circled(r1.n)}` : ""}`, "pos"],
-        ["T2", lv(Math.max(t1, t2)), "pos"],
-      ],
+      lines: [{ label: "Buy CE", price: entry, kind: "entry" }, { label: "SL", price: stop, kind: "stop" }, { label: "T1", price: t1, kind: "target" }, { label: "T2", price: t2, kind: "target" }],
+      rows: four(lv(entry), at(t1), at(t2), lv(stop)),
+      note: `Dip to ${tag(s1)}, then a green 15m close above ${lv(entry)}. Stop on a 15m close.`,
     });
   };
   const buyPe = () => {
@@ -134,103 +151,78 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
     const entry = r1.price - 5;
     const stop = r1.price + buf;
     const t1 = s1?.price ?? entry - (stop - entry) * 1.5;
-    const t2 = Math.max(s2?.price ?? t1, entry - half);
+    const t2 = Math.min(t1, Math.max(s2?.price ?? t1, entry - half));
     out.trades.push({
       title: "BUY PE",
       tone: "neg",
       legs: `Buy NIFTY ${dn50(entry)} PE`,
-      lines: [{ label: "Buy PE", price: entry, kind: "entry" }, { label: "SL", price: stop, kind: "stop" }, { label: "T1", price: t1, kind: "target" }, { label: "T2", price: Math.min(t1, t2), kind: "target" }],
-      rows: [
-        ["Enter", `price rises to ${tag(r1)}, then a red 15m close below ${lv(entry)}`],
-        ["Stop", `15m close above ${lv(stop)}`, "neg"],
-        ["T1", `${lv(t1)}${s1 ? ` ${circled(s1.n)}` : ""}`, "pos"],
-        ["T2", lv(Math.min(t1, t2)), "pos"],
-      ],
+      lines: [{ label: "Buy PE", price: entry, kind: "entry" }, { label: "SL", price: stop, kind: "stop" }, { label: "T1", price: t1, kind: "target" }, { label: "T2", price: t2, kind: "target" }],
+      rows: four(lv(entry), at(t1), at(t2), lv(stop)),
+      note: `Rise to ${tag(r1)}, then a red 15m close below ${lv(entry)}. Stop on a 15m close.`,
     });
   };
   const sellCe = () => {
     if (!r1) return;
     const stop = r1.price + buf;
     const strike = up50(stop);
-    const target = Math.max(s1?.price ?? r1.price - half, r1.price - half);
+    const [b1, b2] = below(r1.price);
+    const t1 = Math.max(b1?.price ?? r1.price - half / 2, r1.price - half);
+    const t2 = Math.min(t1, Math.max(b2?.price ?? t1, r1.price - half));
     out.trades.push({
       title: "SELL CE",
       tone: "neg",
       legs: `Sell NIFTY ${strike} CE`,
-      lines: [{ label: `Sell ${strike} CE`, price: r1.price, kind: "entry" }, { label: "SL", price: stop, kind: "stop" }, { label: "Target", price: target, kind: "target" }],
-      rows: [
-        ["Enter", `price rises to ${tag(r1)}, then a red 15m close below it`],
-        ["Stop", `15m close above ${lv(stop)}`, "neg"],
-        ["Target", `${lv(target)}${s1 && target === s1.price ? ` ${circled(s1.n)}` : ""}`, "pos"],
-        ["If it breaks", `close above ${lv(stop)} flips to a CE buy`],
-      ],
+      lines: [{ label: `Sell ${strike} CE`, price: r1.price, kind: "entry" }, { label: "SL", price: stop, kind: "stop" }, { label: "T1", price: t1, kind: "target" }, { label: "T2", price: t2, kind: "target" }],
+      rows: four(at(r1.price), at(t1), at(t2), lv(stop)),
+      note: `Rise to ${tag(r1)}, then a red 15m close below it. Stop on a 15m close.`,
     });
   };
   const sellPe = () => {
     if (!s1) return;
     const stop = s1.price - buf;
     const strike = dn50(stop);
-    const target = Math.min(r1?.price ?? s1.price + half, s1.price + half);
+    const [a1, a2] = above(s1.price);
+    const t1 = Math.min(a1?.price ?? s1.price + half / 2, s1.price + half);
+    const t2 = Math.max(t1, Math.min(a2?.price ?? t1, s1.price + half));
     out.trades.push({
       title: "SELL PE",
       tone: "pos",
       legs: `Sell NIFTY ${strike} PE`,
-      lines: [{ label: `Sell ${strike} PE`, price: s1.price, kind: "entry" }, { label: "SL", price: stop, kind: "stop" }, { label: "Target", price: target, kind: "target" }],
-      rows: [
-        ["Enter", `price dips to ${tag(s1)}, then a green 15m close above it`],
-        ["Stop", `15m close below ${lv(stop)}`, "neg"],
-        ["Target", `${lv(target)}${r1 && target === r1.price ? ` ${circled(r1.n)}` : ""}`, "pos"],
-        ["If it breaks", `close below ${lv(stop)} flips to a PE buy`],
-      ],
+      lines: [{ label: `Sell ${strike} PE`, price: s1.price, kind: "entry" }, { label: "SL", price: stop, kind: "stop" }, { label: "T1", price: t1, kind: "target" }, { label: "T2", price: t2, kind: "target" }],
+      rows: four(at(s1.price), at(t1), at(t2), lv(stop)),
+      note: `Dip to ${tag(s1)}, then a green 15m close above it. Stop on a 15m close.`,
     });
-  };
-  const money = (cr: number | null, lots = lotB): [string, string, ("pos" | "neg")?][] => {
-    const rows: [string, string, ("pos" | "neg")?][] = [
-      ["Lots", `${lotA}–${lotB} × ${c.lotSize}`],
-      ["Book", `${k(SPREAD_BOOK[0])}–${k(SPREAD_BOOK[1])}`, "pos"],
-      ["Stop", `${k(SPREAD_STOP)} loss`, "neg"],
-    ];
-    if (cr != null && c.lotSize > 0) rows.push(["Credit ≈", `${cr.toFixed(0)} pts · ${rs(cr * c.lotSize * lots)} at ${lots} lots`]);
-    return rows;
   };
   const bearCall = (L: Level | null = r1) => {
     if (!L) return;
-    const r1 = L;
-    const s1 = c.levels.filter((l) => l.price < L.price).sort((a, b) => b.price - a.price)[0] ?? null;
-    const sell = up50(r1.price + 1);
+    const sell = up50(L.price + 1);
     const buy = sell + SPREAD_WIDTH;
-    const cr = v ? credit("CE", r1.price, sell, buy, years, v) : null;
+    const cr = v ? credit("CE", L.price, sell, buy, years, v) : null;
+    const [b1, b2] = below(L.price);
     out.trades.push({
       title: "BEAR CALL SPREAD",
       tone: "neg",
       legs: `Sell ${sell} CE · Buy ${buy} CE`,
-      lines: [{ label: "Bear call", price: r1.price, kind: "entry" }, { label: "Exit", price: sell, kind: "stop" }, ...(s1 ? [{ label: "Book", price: s1.price, kind: "target" as const }] : [])],
-      rows: [
-        ["Enter", `price rises to ${tag(r1)}, then a red 15m close below it`],
-        ["Exit", `15m close above ${lv(sell)}`, "neg"],
-        ...money(cr),
-        ...(s1 ? ([["Or book at", tag(s1), "pos"]] as [string, string, "pos"][]) : []),
-      ],
+      lines: [{ label: "Bear call", price: L.price, kind: "entry" }, { label: "SL", price: sell, kind: "stop" }, ...(b1 ? [{ label: "T1", price: b1.price, kind: "target" as const }] : []), ...(b2 ? [{ label: "T2", price: b2.price, kind: "target" as const }] : [])],
+      rows: four(at(L.price), b1 ? at(b1.price) : "—", b2 ? at(b2.price) : "—", lv(sell)),
+      note: `Rise to ${tag(L)}, then a red 15m close below it. Stop on a 15m close above ${lv(sell)}.`,
+      extra: sellExtra(cr),
     });
   };
   const bullPut = (L: Level | null = s1) => {
     if (!L) return;
-    const s1 = L;
-    const r1 = c.levels.filter((l) => l.price > L.price).sort((a, b) => a.price - b.price)[0] ?? null;
-    const sell = dn50(s1.price - 1);
+    const sell = dn50(L.price - 1);
     const buy = sell - SPREAD_WIDTH;
-    const cr = v ? credit("PE", s1.price, sell, buy, years, v) : null;
+    const cr = v ? credit("PE", L.price, sell, buy, years, v) : null;
+    const [a1, a2] = above(L.price);
     out.trades.push({
       title: "BULL PUT SPREAD",
       tone: "pos",
       legs: `Sell ${sell} PE · Buy ${buy} PE`,
-      lines: [{ label: "Bull put", price: s1.price, kind: "entry" }, { label: "Exit", price: sell, kind: "stop" }, ...(r1 ? [{ label: "Book", price: r1.price, kind: "target" as const }] : [])],
-      rows: [
-        ["Enter", `price dips to ${tag(s1)}, then a green 15m close above it`],
-        ["Exit", `15m close below ${lv(sell)}`, "neg"],
-        ...money(cr),
-        ...(r1 ? ([["Or book at", tag(r1), "pos"]] as [string, string, "pos"][]) : []),
-      ],
+      lines: [{ label: "Bull put", price: L.price, kind: "entry" }, { label: "SL", price: sell, kind: "stop" }, ...(a1 ? [{ label: "T1", price: a1.price, kind: "target" as const }] : []), ...(a2 ? [{ label: "T2", price: a2.price, kind: "target" as const }] : [])],
+      rows: four(at(L.price), a1 ? at(a1.price) : "—", a2 ? at(a2.price) : "—", lv(sell)),
+      note: `Dip to ${tag(L)}, then a green 15m close above it. Stop on a 15m close below ${lv(sell)}.`,
+      extra: sellExtra(cr),
     });
   };
 
@@ -269,12 +261,10 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
         title: "IRON CONDOR",
         tone: "neutral",
         legs: `Sell ${ce} CE · Buy ${ce + SPREAD_WIDTH} CE · Sell ${pe} PE · Buy ${pe - SPREAD_WIDTH} PE`,
-        lines: [{ label: `Exit above`, price: ce, kind: "stop" }, { label: `Exit below`, price: pe, kind: "stop" }],
-      rows: [
-          ["Enter", `after 09:45 if Nifty is between ${tag(s1)} and ${tag(r1)}`],
-          ["Exit", `15m close above ${lv(ce)} or below ${lv(pe)}`, "neg"],
-          ...money(cr),
-        ],
+        lines: [{ label: "SL above", price: ce, kind: "stop" }, { label: "SL below", price: pe, kind: "stop" }],
+        rows: four(`${lv(s1.price)}–${lv(r1.price)}`, k(SPREAD_BOOK[0]), k(SPREAD_BOOK[1]), `${lv(ce)} / ${lv(pe)}`),
+        note: `Enter after 09:45 while Nifty is between ${tag(s1)} and ${tag(r1)}. Targets are profit to book. Stop on a 15m close above ${lv(ce)} or below ${lv(pe)}.`,
+        extra: sellExtra(cr),
       });
       break;
     }
@@ -285,12 +275,9 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
         title: "BUY STRADDLE",
         tone: "neutral",
         legs: `Buy ${atm} CE · Buy ${atm} PE`,
-        lines: [{ label: "Straddle", price: atm, kind: "entry" }, { label: "Exit", price: r1.price, kind: "target" }, { label: "Exit", price: s1.price, kind: "target" }],
-      rows: [
-          ["Enter", `at the open, between ${tag(s1)} and ${tag(r1)}`],
-          ["Exit", `when Nifty reaches ${tag(r1)} or ${tag(s1)}`, "pos"],
-          ["Stop", "still between them at 12:30: exit both", "neg"],
-        ],
+        lines: [{ label: "Straddle", price: atm, kind: "entry" }, { label: "T1", price: r1.price, kind: "target" }, { label: "T1", price: s1.price, kind: "target" }],
+        rows: four(lv(atm), `${at(r1.price)} / ${at(s1.price)}`, `${r2 ? at(r2.price) : "—"} / ${s2 ? at(s2.price) : "—"}`, "12:30"),
+        note: `Buy both at the open. Book at the first level either way. Exit both if Nifty is still between ${tag(s1)} and ${tag(r1)} at 12:30.`,
       });
       break;
     }

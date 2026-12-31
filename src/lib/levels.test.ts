@@ -53,7 +53,7 @@ describe("planFor", () => {
     const sup = ctx.levels.find((l) => l.kind === "Support")!;
     const q = planFor("spread", { ...ctx, at: sup.n });
     expect(q.trades.map((t) => t.title)).toEqual(["BULL PUT SPREAD"]);
-    expect(q.trades[0].rows.find(([k]) => k === "Enter")![1]).toContain(String(sup.price).replace(/(\d{2})(\d{3})$/, "$1,$2"));
+    expect(q.trades[0].rows.find(([k]) => k === "Entry")![1]).toContain(String(sup.price).replace(/(\d{2})(\d{3})$/, "$1,$2"));
   });
   it("sells the CE past the stop, with stop past the level", () => {
     const p = planFor("sell", { ...ctx, lean: "negative" });
@@ -78,9 +78,12 @@ describe("volumeZones", () => {
 });
 
 describe("plan entries need a touch of the level", () => {
-  it("every entry names the touch before the close", () => {
+  it("every plan has Entry, Target 1, Target 2, Stop loss and a touch-then-close note", () => {
     const ctx: PlanCtx = { spot: 25259, lean: "flat", levels: buildLevels(base), day: "2027-01-01", time: "09:15", vol: 11, lotSize: 65, candle15: 40, adr: 200 };
     for (const id of ["buy", "sell", "spread"] as const)
-      for (const t of planFor(id, ctx).trades) expect(t.rows.find(([k]) => k === "Enter")![1]).toMatch(/^price (rises|dips) to .*, then a (red|green) 15m close/);
+      for (const t of planFor(id, ctx).trades) {
+        expect(t.rows.map(([k]) => k)).toEqual(["Entry", "Target 1", "Target 2", "Stop loss"]);
+        expect(t.note).toMatch(/^(Rise|Dip) to .*, then a (red|green) 15m close/);
+      }
   });
 });

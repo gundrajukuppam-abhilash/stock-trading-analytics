@@ -518,3 +518,4 @@ select { height: 36px; border: 1px solid var(--border-2); border-radius: 10px; b
 .lv-at { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .lv-at-btn { font-size: 18px; line-height: 1; background: none; border: 1px solid transparent; border-radius: 8px; padding: 2px 4px; cursor: pointer; }
 .lv-at-btn.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.lv-plan .lvl { font-family: var(--font-num); font-weight: 700; font-size: 15px; }

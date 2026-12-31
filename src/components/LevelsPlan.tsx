@@ -207,9 +207,11 @@ export function LevelsPlan({
           {t.rows.map(([k, v, tone]) => (
             <div key={k} className="lv-plan-row">
               <span className="muted">{k}</span>
-              <span className={tone}>{v}</span>
+              <span className={`lvl ${tone ?? ""}`}>{v}</span>
             </div>
           ))}
+          <div className="muted small">{t.note}</div>
+          {t.extra && <div className="muted small">{t.extra}</div>}
         </div>
       ))}
       <div className="muted small">Nifty index levels · {plan.expiry} expiry · check premiums on Kite</div>
