@@ -170,6 +170,8 @@ export default function NiftyChannels({ funds = null }: { funds?: number | null 
   const [strategy, setStrategy] = useStrategy();
   /** The picked strategy's entry / stop / target lines are drawn only after a tap on it. */
   const [planOnChart, setPlanOnChart] = useState(false);
+  /** Credit spread: the level (number) the user picked to sell at; null = nearest to spot. */
+  const [spreadAt, setSpreadAt] = useState<number | null>(null);
   const [lotSizes, setLotSizes] = useState<Record<string, number>>({});
   const [raw, setRaw] = useState<Bar15[] | null>(null);
   /** Latest traded price, streamed every few seconds while the market is open. */
@@ -824,7 +826,7 @@ export default function NiftyChannels({ funds = null }: { funds?: number | null 
       prevWord: forTomorrow ? "Today's" : "Yesterday's",
     });
     const leanL = (forTomorrow ? tomorrowCtx.lean?.lean : ctx.lean?.lean) ?? "flat";
-    planCtx = { spot: spotL, lean: leanL, levels: keyLevels, day: forTomorrow ? (tomorrow?.day ?? nextSession(last.day)) : last.day, time: forTomorrow ? "09:15" : last.time, vol, lotSize: sized.lotSize, candle15, adr };
+    planCtx = { spot: spotL, lean: leanL, levels: keyLevels, day: forTomorrow ? (tomorrow?.day ?? nextSession(last.day)) : last.day, time: forTomorrow ? "09:15" : last.time, vol, lotSize: sized.lotSize, candle15, adr, at: spreadAt };
     const m = feed.movers;
     readRow = [
       { label: "Price action", value: priceAction(bars.filter((b) => days.indexOf(b.day) >= days.length - 3)) },
@@ -1004,7 +1006,7 @@ export default function NiftyChannels({ funds = null }: { funds?: number | null 
             <div style={{ marginBottom: 12 }}>
               <div className="seg" role="tablist" aria-label="Call panel" style={{ display: "flex" }}>
                 {(["today", "tomorrow"] as const).map((v) => (
-                  <button key={v} role="tab" aria-selected={shownView === v} onClick={() => setView(v)} style={{ flex: 1 }}>
+                  <button key={v} role="tab" aria-selected={shownView === v} onClick={() => (setView(v), setSpreadAt(null))} style={{ flex: 1 }}>
                     {v === "today" ? (open ? "Today ▲ in trade" : "Today") : "Tomorrow"}
                   </button>
                 ))}
@@ -1058,6 +1060,7 @@ export default function NiftyChannels({ funds = null }: { funds?: number | null 
             onStrategy={setStrategy}
             onChart={planOnChart}
             onToggleChart={setPlanOnChart}
+            onAt={setSpreadAt}
             gap={
               shownView === "tomorrow" && stats
                 ? {

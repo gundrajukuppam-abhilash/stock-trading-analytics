@@ -39,6 +39,8 @@ export interface PlanCtx {
   candle15: number;
   /** Average daily range (points). */
   adr: number;
+  /** Credit spread: the level (its number) to sell at; default the level nearest spot. */
+  at?: number | null;
 }
 
 export interface Trade {
@@ -191,8 +193,10 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
     if (cr != null && c.lotSize > 0) rows.push(["Credit ≈", `${cr.toFixed(0)} pts · ${rs(cr * c.lotSize * lots)} at ${lots} lots`]);
     return rows;
   };
-  const bearCall = () => {
-    if (!r1) return;
+  const bearCall = (L: Level | null = r1) => {
+    if (!L) return;
+    const r1 = L;
+    const s1 = c.levels.filter((l) => l.price < L.price).sort((a, b) => b.price - a.price)[0] ?? null;
     const sell = up50(r1.price + 1);
     const buy = sell + SPREAD_WIDTH;
     const cr = v ? credit("CE", r1.price, sell, buy, years, v) : null;
@@ -209,8 +213,10 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
       ],
     });
   };
-  const bullPut = () => {
-    if (!s1) return;
+  const bullPut = (L: Level | null = s1) => {
+    if (!L) return;
+    const s1 = L;
+    const r1 = c.levels.filter((l) => l.price > L.price).sort((a, b) => a.price - b.price)[0] ?? null;
     const sell = dn50(s1.price - 1);
     const buy = sell - SPREAD_WIDTH;
     const cr = v ? credit("PE", s1.price, sell, buy, years, v) : null;
@@ -242,22 +248,18 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
       else if (c.lean === "negative") sellCe();
       else nearerFirst(c.spot, r1, s1) === "r" ? sellCe() : sellPe();
       break;
-    case "spread":
-      if (c.lean === "positive") bullPut();
-      else if (c.lean === "negative") bearCall();
-      else {
-        const first = nearerFirst(c.spot, r1, s1);
-        if (first === "r") {
-          bearCall();
-          bullPut();
-        } else {
-          bullPut();
-          bearCall();
-        }
-        // The second one is the other side, shown as a fallback.
-        if (out.trades[1]) out.trades[1] = { ...out.trades[1], title: `OTHER SIDE · ${out.trades[1].title}` };
+    case "spread": {
+      // One spread, at the chosen level: a bear call at a level above spot, a bull put at one below.
+      const L = spreadLevel(c);
+      if (L) {
+        if (L.price > c.spot) bearCall(L);
+        else bullPut(L);
+        const bull = L.price < c.spot;
+        if ((bull && c.lean === "negative") || (!bull && c.lean === "positive")) out.fit = { ok: false, text: `Against the ${c.lean} lean: a break of ${tag(L)} is more likely` };
+        else out.fit = { ok: true, text: `Fits: ${bull ? "bull put below" : "bear call above"} spot at ${tag(L)}` };
       }
       break;
+    }
     case "condor": {
       if (!r1 || !s1) break;
       const ce = up50(r1.price + 1);
@@ -295,6 +297,13 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
   }
   if (!out.trades.length) out.none = r1 || s1 ? `needs a level on both sides of ${lv(c.spot)}` : "no levels near spot";
   return out;
+}
+
+/** The level a credit spread sells at: the chosen one, else the one nearest spot. */
+export function spreadLevel(c: PlanCtx): Level | null {
+  const chosen = c.at != null ? c.levels.find((l) => l.n === c.at) : null;
+  if (chosen) return chosen;
+  return [...c.levels].sort((a, b) => Math.abs(a.price - c.spot) - Math.abs(b.price - c.spot))[0] ?? null;
 }
 
 function nearerFirst(spot: number, r1: Level | null, s1: Level | null): "r" | "s" {

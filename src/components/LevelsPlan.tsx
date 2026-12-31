@@ -6,7 +6,7 @@
  */
 import { useEffect, useState } from "react";
 import { circled, type Level, SOURCES } from "@/lib/levels";
-import { DEFAULT_STRATEGY, planFor, type PlanCtx, STRATEGIES, type StrategyId } from "@/lib/strategy-plans";
+import { DEFAULT_STRATEGY, planFor, type PlanCtx, spreadLevel, STRATEGIES, type StrategyId } from "@/lib/strategy-plans";
 
 const STORE = "tl_strategy";
 const lv = (n: number) => Math.round(n).toLocaleString("en-IN");
@@ -32,11 +32,11 @@ export function useStrategy(): [StrategyId, (s: StrategyId) => void] {
   ];
 }
 
-function LevelRow({ l, spotAfter, now }: { l: Level; spotAfter?: number; now: string }) {
+function LevelRow({ l, spotAfter, now, onPick }: { l: Level; spotAfter?: number; now: string; onPick: () => void }) {
   const res = l.kind === "Resistance";
   return (
     <>
-      <div className="lv-row">
+      <div className="lv-row" role="button" tabIndex={0} onClick={onPick} onKeyDown={(e) => e.key === "Enter" && onPick()}>
         <span className="lv-n" style={{ color: res ? "var(--loss)" : "var(--profit)" }}>
           {circled(l.n)}
         </span>
@@ -57,7 +57,7 @@ function LevelRow({ l, spotAfter, now }: { l: Level; spotAfter?: number; now: st
           <span style={{ opacity: 0.2 }}>{"●".repeat(5 - l.strength)}</span>
         </span>
       </div>
-      <div className="lv-why muted small">{l.sources.map((s) => s.why).join(" · ")}</div>
+      <div className="lv-why muted small" onClick={onPick}>{l.sources.map((s) => s.why).join(" · ")}</div>
       {spotAfter != null && (
         <div className="lv-now">
           <span>{now}</span> {lv(spotAfter)}
@@ -77,6 +77,7 @@ export function LevelsPlan({
   onChart,
   onToggleChart,
   gap,
+  onAt,
 }: {
   title: string;
   read: ReadItem[];
@@ -89,8 +90,12 @@ export function LevelsPlan({
   onToggleChart: (on: boolean) => void;
   /** Tomorrow: the opening scenario (gap up / flat / gap down) the plan is for. */
   gap?: { options: { kind: string; label: string; sub: string }[]; pick: string; onPick: (k: string) => void };
+  /** Credit spread: pick the level to sell at. */
+  onAt: (n: number) => void;
 }) {
   const plan = planFor(strategy, ctx);
+  const [tab, setTab] = useState<"levels" | "plan">("levels");
+  const atLevel = strategy === "spread" ? spreadLevel(ctx) : null;
   // Spot goes between the last resistance and the first support.
   const lastR = levels.filter((l) => l.price > ctx.spot).length - 1;
   const now = gap ? "OPEN" : "NOW";
@@ -106,7 +111,16 @@ export function LevelsPlan({
           </span>
         ))}
       </div>
-      <div className="lv-head muted small">1 · Levels (2+ signals within 15 pts)</div>
+      <div className="seg" role="tablist" aria-label="Levels or plan" style={{ display: "flex" }}>
+        {(["levels", "plan"] as const).map((t) => (
+          <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)} style={{ flex: 1 }}>
+            {t === "levels" ? `Levels (${levels.length})` : "Plan"}
+          </button>
+        ))}
+      </div>
+      {tab === "levels" && (
+        <>
+      <div className="muted small">Each level has 2+ signals within 15 pts. Tap one to sell a credit spread there.</div>
       {levels.length ? (
         <div className="lv-list">
           {lastR < 0 && (
@@ -115,16 +129,26 @@ export function LevelsPlan({
             </div>
           )}
           {levels.map((l, i) => (
-            <LevelRow key={l.n} l={l} now={now} spotAfter={i === lastR ? ctx.spot : undefined} />
+            <LevelRow
+              key={l.n}
+              l={l}
+              now={now}
+              spotAfter={i === lastR ? ctx.spot : undefined}
+              onPick={() => {
+                onAt(l.n);
+                onStrategy("spread");
+                setTab("plan");
+              }}
+            />
           ))}
         </div>
       ) : (
         <div className="muted small">No levels yet.</div>
       )}
-      <details className="lv-acc" open>
-        <summary>
-          <span className="muted small">2 · PLAN</span> <b>{[gapLabel, stratLabel].filter(Boolean).join(" · ")}</b>
-        </summary>
+        </>
+      )}
+      {tab === "plan" && (
+        <>
       {gap && (
         <>
           <div className="muted small">Opening</div>
@@ -155,6 +179,23 @@ export function LevelsPlan({
         ))}
       </div>
       <div className={`lv-fit small ${plan.fit.ok ? "pos" : "warn"}`}>{plan.fit.text}</div>
+      {atLevel && (
+        <div className="lv-at">
+          <span className="muted small">Sell at</span>
+          {levels.map((l) => (
+            <button
+              key={l.n}
+              className={`lv-at-btn${l.n === atLevel.n ? " on" : ""}`}
+              style={{ color: l.kind === "Resistance" ? "var(--loss)" : "var(--profit)" }}
+              onClick={() => onAt(l.n)}
+              aria-label={`Sell at level ${l.n}, ${lv(l.price)}`}
+              title={lv(l.price)}
+            >
+              {circled(l.n)}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="muted small">{onChart ? "Lines on the chart · tap the strategy again to hide" : "Tap a strategy to draw its lines on the chart"}</div>
       {plan.none && <div className="muted small">No plan: {plan.none}.</div>}
       {plan.trades.map((t) => (
@@ -172,7 +213,8 @@ export function LevelsPlan({
         </div>
       ))}
       <div className="muted small">Nifty index levels · {plan.expiry} expiry · check premiums on Kite</div>
-      </details>
+        </>
+      )}
     </div>
   );
 }
