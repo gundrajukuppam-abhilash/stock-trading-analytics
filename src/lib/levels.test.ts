@@ -50,6 +50,10 @@ describe("planFor", () => {
     const p = planFor("spread", ctx);
     expect(p.trades.map((t) => t.title)).toEqual(["BEAR CALL SPREAD"]);
     expect(p.trades[0].legs).toMatch(/Sell 25300 CE · Buy 25500 CE/);
+    // Stop sits the usual buffer past the level, and the sold strike is past the stop.
+    const stop = Number(p.trades[0].rows.find(([k]) => k === "Stop loss")![1].replace(/,/g, ""));
+    expect(stop - Number(p.trades[0].rows[0][1].replace(/[^\d]/g, "").slice(0, 5))).toBeGreaterThanOrEqual(20);
+    expect(Number(p.trades[0].legs.match(/Sell (\d+)/)![1])).toBeGreaterThan(stop);
     const sup = ctx.levels.find((l) => l.kind === "Support")!;
     const q = planFor("spread", { ...ctx, at: sup.n });
     expect(q.trades.map((t) => t.title)).toEqual(["BULL PUT SPREAD"]);
