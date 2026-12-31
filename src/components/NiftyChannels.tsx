@@ -800,7 +800,7 @@ export default function NiftyChannels({ funds = null }: { funds?: number | null 
   if (lvView && (lvView === "today" || !!tomorrow)) {
     const forTomorrow = lvView === "tomorrow";
     const at = forTomorrow ? n - 1 + Math.max(1, Math.round(900 / frame.seconds)) : n - 1;
-    const spotL = forTomorrow ? (picked?.open ?? ltp) : ltp;
+    const spotL = ltp;
     const adr = avgDailyRange(bars, last.day) ?? 200;
     const recent = bars.filter((b) => days.indexOf(b.day) >= days.length - 10);
     const per15 = Math.sqrt(900 / frame.seconds);
@@ -1020,7 +1020,7 @@ export default function NiftyChannels({ funds = null }: { funds?: number | null 
                 openStrategy={open ? strategyOf(open.name, open.channel) : undefined}
                 next={nextCalls.map((t) => ({ label: labelOf(t.channel), side: t.side, setup: SETUP_LABEL[t.setup], entry: t.entry, stop: t.stop, t1: t.t1, target: t.target, plan: t.plan, strategy: strategyOf(t.setup, t.channel) }))}
               />
-            ) : tomorrow && stats ? (
+            ) : cf ? null : tomorrow && stats ? (
               <ScenarioPanel
                 day={tomorrow.day}
                 scenarios={tomorrow.scenarios.map((sc) => ({
@@ -1045,7 +1045,7 @@ export default function NiftyChannels({ funds = null }: { funds?: number | null 
             {shownView === "today" && cfToday && (
               <ConfirmLine v={cfToday.v} trigger={cfToday.trigger} conf={cfToday.conf} blk={cfToday.blk} onEvent={(v) => setManual("event", v)} alertOn={cfArm && alerts.on} onAlert={armCf} />
             )}
-            {shownView === "tomorrow" && cfTomorrow && <ConfirmLine v={cfTomorrow.v} trigger={cfTomorrow.trigger} conf={cfTomorrow.conf} blk={cfTomorrow.blk} />}
+            {shownView === "tomorrow" && !cf && cfTomorrow && <ConfirmLine v={cfTomorrow.v} trigger={cfTomorrow.trigger} conf={cfTomorrow.conf} blk={cfTomorrow.blk} />}
           </div>
         )}
         {planCtx && (
