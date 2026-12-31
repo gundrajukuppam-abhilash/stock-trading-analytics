@@ -73,3 +73,11 @@ describe("volumeZones", () => {
     expect(z.reduce((a, b) => a + b.share, 0)).toBeCloseTo(1);
   });
 });
+
+describe("plan entries need a touch of the level", () => {
+  it("every entry names the touch before the close", () => {
+    const ctx: PlanCtx = { spot: 25259, lean: "flat", levels: buildLevels(base), day: "2027-01-01", time: "09:15", vol: 11, lotSize: 65, candle15: 40, adr: 200 };
+    for (const id of ["buy", "sell", "spread"] as const)
+      for (const t of planFor(id, ctx).trades) expect(t.rows.find(([k]) => k === "Enter")![1]).toMatch(/^price (rises|dips) to .*, then a (red|green) 15m close/);
+  });
+});

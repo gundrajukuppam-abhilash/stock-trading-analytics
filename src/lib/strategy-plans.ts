@@ -117,7 +117,7 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
       tone: "pos",
       legs: `Buy NIFTY ${up50(entry)} CE`,
       rows: [
-        ["Enter", `bounce at ${tag(s1)}: green 15m close above ${lv(entry)}`],
+        ["Enter", `price dips to ${tag(s1)}, then a green 15m close above ${lv(entry)}`],
         ["Stop", `15m close below ${lv(stop)}`, "neg"],
         ["T1", `${lv(t1)}${r1 ? ` ${circled(r1.n)}` : ""}`, "pos"],
         ["T2", lv(Math.max(t1, t2)), "pos"],
@@ -135,7 +135,7 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
       tone: "neg",
       legs: `Buy NIFTY ${dn50(entry)} PE`,
       rows: [
-        ["Enter", `rejection at ${tag(r1)}: red 15m close below ${lv(entry)}`],
+        ["Enter", `price rises to ${tag(r1)}, then a red 15m close below ${lv(entry)}`],
         ["Stop", `15m close above ${lv(stop)}`, "neg"],
         ["T1", `${lv(t1)}${s1 ? ` ${circled(s1.n)}` : ""}`, "pos"],
         ["T2", lv(Math.min(t1, t2)), "pos"],
@@ -152,7 +152,7 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
       tone: "neg",
       legs: `Sell NIFTY ${strike} CE`,
       rows: [
-        ["Enter", `at ${tag(r1)}: red 15m close below it after a touch`],
+        ["Enter", `price rises to ${tag(r1)}, then a red 15m close below it`],
         ["Stop", `15m close above ${lv(stop)}`, "neg"],
         ["Target", `${lv(target)}${s1 && target === s1.price ? ` ${circled(s1.n)}` : ""}`, "pos"],
         ["If it breaks", `close above ${lv(stop)} flips to a CE buy`],
@@ -169,7 +169,7 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
       tone: "pos",
       legs: `Sell NIFTY ${strike} PE`,
       rows: [
-        ["Enter", `at ${tag(s1)}: green 15m close above it after a touch`],
+        ["Enter", `price dips to ${tag(s1)}, then a green 15m close above it`],
         ["Stop", `15m close below ${lv(stop)}`, "neg"],
         ["Target", `${lv(target)}${r1 && target === r1.price ? ` ${circled(r1.n)}` : ""}`, "pos"],
         ["If it breaks", `close below ${lv(stop)} flips to a PE buy`],
@@ -195,7 +195,7 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
       tone: "neg",
       legs: `Sell ${sell} CE · Buy ${buy} CE`,
       rows: [
-        ["Enter", `red 15m close below ${tag(r1)}`],
+        ["Enter", `price rises to ${tag(r1)}, then a red 15m close below it`],
         ["Exit", `15m close above ${lv(sell)}`, "neg"],
         ...money(cr),
         ...(s1 ? ([["Or book at", tag(s1), "pos"]] as [string, string, "pos"][]) : []),
@@ -212,7 +212,7 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
       tone: "pos",
       legs: `Sell ${sell} PE · Buy ${buy} PE`,
       rows: [
-        ["Enter", `green 15m close above ${tag(s1)}`],
+        ["Enter", `price dips to ${tag(s1)}, then a green 15m close above it`],
         ["Exit", `15m close below ${lv(sell)}`, "neg"],
         ...money(cr),
         ...(r1 ? ([["Or book at", tag(r1), "pos"]] as [string, string, "pos"][]) : []),
