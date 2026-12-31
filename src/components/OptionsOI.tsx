@@ -130,8 +130,17 @@ export default function OptionsOI() {
     const mid = tokens.length / 2;
     const order = tokens.map((t, i) => ({ t, d: Math.abs(i - mid) })).sort((a, b) => a.d - b.d).map((x) => x.t);
     loadCandles(order);
-    const id = setInterval(() => marketOpen() && loadCandles(order), CANDLES_EVERY);
-    return () => clearInterval(id);
+    // Reload just after each 5-min candle closes (hh:m0:20, hh:m5:20), so the grid streams with the market.
+    let id: ReturnType<typeof setTimeout>;
+    const next = () => {
+      const wait = CANDLES_EVERY - ((Date.now() - 20_000) % CANDLES_EVERY);
+      id = setTimeout(() => {
+        if (marketOpen()) loadCandles(order);
+        next();
+      }, wait);
+    };
+    next();
+    return () => clearTimeout(id);
   }, [tokenKey, loadCandles]);
 
   const view = useMemo(() => {

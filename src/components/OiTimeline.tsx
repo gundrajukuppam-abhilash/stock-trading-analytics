@@ -22,8 +22,9 @@ interface Series {
   today: OiCandle[];
 }
 
-type Win = "15" | "30" | "day";
+type Win = "5" | "15" | "30" | "day";
 const WINS: [Win, string][] = [
+  ["5", "5 min"],
   ["15", "15 min"],
   ["30", "30 min"],
   ["day", "Today"],
@@ -63,9 +64,9 @@ export default function OiTimeline({
   spot: number;
   niftyToken: number;
 }) {
-  const [win, setWin] = useState<Win>("30");
+  const [win, setWin] = useState<Win>("15");
   const scroller = useRef<HTMLDivElement>(null);
-  const size = win === "15" ? 15 : 30;
+  const size = win === "day" ? 30 : Number(win);
 
   const view = useMemo(() => {
     const step = 50;
@@ -111,7 +112,7 @@ export default function OiTimeline({
     const scale = Math.max(5e5, moves[Math.floor(moves.length * 0.9)] ?? 0);
 
     // Bias now: the latest block of the window (Today = since yesterday's close).
-    const nowSize = win === "15" ? 15 : win === "30" ? 30 : 24 * 60;
+    const nowSize = win === "day" ? 24 * 60 : Number(win);
     const items: { right: Right; tag: SpikeKind | null; oiChange: number; strike: number }[] = [];
     for (const k of strikes) {
       const r = byStrike.get(k)!;
