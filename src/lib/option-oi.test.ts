@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type OiCandle, type StrikeRow, classify, findSpikes, oiChecks, readout, sortSpikes, walls } from "./option-oi";
+import { type OiCandle, type StrikeRow, bias, blockStarts, cellRead, classify, findSpikes, oiChecks, readout, sortSpikes, toBlocks, walls } from "./option-oi";
 
 // Real Kite 5-min candles, NIFTY 5 Jan 2027 25100 PE, 31 Dec 2026 09:15–11:45.
 const pe25100: OiCandle[] = [
@@ -37,13 +37,16 @@ const pe25100: OiCandle[] = [
 ].map(([time, close, volume, oi]) => ({ time: time as string, close: close as number, volume: volume as number, oi: oi as number }));
 
 describe("classify", () => {
-  it("reads writing, covering and buying the way a buyer uses them", () => {
-    expect(classify("PE", 1, -1)).toEqual({ kind: "writing", lean: "CE" });
-    expect(classify("CE", 1, -1)).toEqual({ kind: "writing", lean: "PE" });
-    expect(classify("CE", -1, 1)).toEqual({ kind: "covering", lean: "CE" });
-    expect(classify("PE", -1, 1)).toEqual({ kind: "covering", lean: "PE" });
-    expect(classify("CE", 1, 1)).toEqual({ kind: "buying", lean: "CE" });
-    expect(classify("CE", -1, -1)).toBeNull();
+  it("uses the standard buildup terms, read for a buyer", () => {
+    expect(classify("CE", 1, 1)).toEqual({ kind: "LB", lean: "CE" });
+    expect(classify("PE", 1, 1)).toEqual({ kind: "LB", lean: "PE" });
+    expect(classify("CE", 1, -1)).toEqual({ kind: "SB", lean: "PE" });
+    expect(classify("PE", 1, -1)).toEqual({ kind: "SB", lean: "CE" });
+    expect(classify("CE", -1, 1)).toEqual({ kind: "SC", lean: "CE" });
+    expect(classify("PE", -1, 1)).toEqual({ kind: "SC", lean: "PE" });
+    expect(classify("CE", -1, -1)).toEqual({ kind: "LU", lean: "PE" });
+    expect(classify("PE", -1, -1)).toEqual({ kind: "LU", lean: "CE" });
+    expect(classify("CE", 0, 1)).toBeNull();
   });
 });
 
@@ -51,11 +54,11 @@ describe("findSpikes", () => {
   it("flags the big 5-min OI jumps and labels them", () => {
     const s = findSpikes(25100, "PE", pe25100, 6000000);
     const byTime = Object.fromEntries(s.map((x) => [x.time, x]));
-    expect(byTime["09:55"].kind).toBe("covering");
+    expect(byTime["09:55"].kind).toBe("SC");
     expect(byTime["09:55"].lean).toBe("PE");
-    expect(byTime["10:05"].kind).toBe("writing");
+    expect(byTime["10:05"].kind).toBe("SB");
     expect(byTime["10:05"].lean).toBe("CE");
-    expect(byTime["09:25"].kind).toBe("writing");
+    expect(byTime["09:25"].kind).toBe("SB");
     // Small moves are not spikes.
     expect(byTime["09:40"]).toBeUndefined();
     for (const x of s) expect(x.oiTimes).toBeGreaterThanOrEqual(2.5);
@@ -114,5 +117,64 @@ describe("walls", () => {
     expect(c.ce[0].ok).toBe(true);
     expect(c.ce[2].ok).toBe(true);
     expect(c.pe[0].ok).toBe(true);
+  });
+});
+
+describe("OI through the day", () => {
+  // Real 31 Dec 2026 30-min closes for NIFTY 5 Jan 25100 CE (premium, OI), yesterday's close first.
+  const ce = [
+    [167, 3947320], [181.2, 6050265], [196.55, 6158425], [160.5, 6781515], [170.9, 6461260], [156.15, 7275255],
+    [150.15, 7580430], [168.55, 7660315], [265.6, 3946930], [206, 3746665],
+  ];
+  const times = ["09:15", "09:45", "10:15", "10:45", "11:15", "11:45", "12:15", "12:45", "13:15"];
+  const candles: OiCandle[] = times.map((t, i) => ({ time: t, close: ce[i + 1][0], volume: 1, oi: ce[i + 1][1] }));
+
+  it("groups candles into blocks and tags each one", () => {
+    const b = toBlocks("CE", candles, ce[0][1], ce[0][0], 30);
+    expect(b.map((x) => x.start)).toEqual(times);
+    expect(b[0].tag).toBe("LB"); // +21 L, premium up
+    expect(b[1].tag).toBe("LB"); // +1.1 L
+    expect(b[2].tag).toBe("SB");
+    expect(b[7].tag).toBe("SC"); // −37 L as Nifty broke 25,200
+    expect(Math.round(b[7].oiChange / 1e5)).toBe(-37);
+    // Under 1 lakh is not tagged.
+    expect(toBlocks("CE", candles, ce[0][1], ce[0][0], 30)[6].tag).toBeNull();
+  });
+
+  it("puts 5-min candles into the right 15-min block", () => {
+    const five: OiCandle[] = [
+      { time: "09:15", close: 10, volume: 1, oi: 100 },
+      { time: "09:20", close: 11, volume: 1, oi: 300000 },
+      { time: "09:30", close: 9, volume: 1, oi: 500000 },
+    ];
+    const b = toBlocks("PE", five, 0, 10, 15);
+    expect(b.map((x) => [x.start, x.oiChange, x.tag])).toEqual([
+      ["09:15", 300000, "LB"],
+      ["09:30", 200000, "SB"],
+    ]);
+    expect(blockStarts("09:30", 15)).toEqual(["09:15", "09:30"]);
+  });
+
+  it("reads a strike from its call and put tags", () => {
+    expect(cellRead("SC", "SB")).toBe("Strong bull");
+    expect(cellRead("LB", "LU")).toBe("Bull");
+    expect(cellRead("SB", "LB")).toBe("Strong bear");
+    expect(cellRead("LU", "SC")).toBe("Bear");
+    expect(cellRead("LB", "LB")).toBe("Volatile");
+    expect(cellRead("SB", "SB")).toBe("Range");
+    expect(cellRead("SC", null)).toBe("Bull");
+    expect(cellRead(null, "LB")).toBe("Bear");
+    expect(cellRead(null, null)).toBeNull();
+  });
+
+  it("weighs OI pointing to CE against OI pointing to PE", () => {
+    const b = bias([
+      { right: "CE", tag: "SC", oiChange: -30e5 },
+      { right: "PE", tag: "SB", oiChange: 20e5 },
+      { right: "PE", tag: "LB", oiChange: 10e5 },
+      { right: "CE", tag: null, oiChange: 50e5 },
+    ]);
+    expect(b).toEqual({ label: "Bullish", ceSide: 50e5, peSide: 10e5, pct: 83 });
+    expect(bias([]).label).toBe("Neutral");
   });
 });

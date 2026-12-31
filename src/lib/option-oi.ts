@@ -2,11 +2,11 @@
  * Nifty option open interest (OI): strike map, floor / ceiling, put-call ratio and 5-minute OI spikes.
  * Pure functions; the data comes from Kite quotes and 5-minute candles with OI.
  *
- * How a spike is read (for someone who only buys options):
- *   OI up,   premium down → writing:        CE = ceiling (favours PE), PE = floor (favours CE)
- *   OI down, premium up   → short covering: CE = push up (favours CE), PE = push down (favours PE)
- *   OI up,   premium up   → fresh buying:   CE favours CE, PE favours PE
- *   OI down, premium down → unwinding: ignored
+ * Standard buildup terms, read for someone who only buys options:
+ *   OI up,   premium up   → LB long buildup:   CE favours CE, PE favours PE
+ *   OI up,   premium down → SB short buildup:  CE = ceiling (favours PE), PE = floor (favours CE)
+ *   OI down, premium up   → SC short covering: CE favours CE, PE favours PE
+ *   OI down, premium down → LU long unwinding: CE favours PE, PE favours CE
  * A spike with less volume than usual behind it is low confidence and gives no lean ("Watch").
  */
 
@@ -38,7 +38,9 @@ export interface SideQuote {
   prevOi: number | null;
 }
 
-export type SpikeKind = "writing" | "covering" | "buying";
+/** LB long buildup, SB short buildup, SC short covering, LU long unwinding. */
+export type SpikeKind = "LB" | "SB" | "SC" | "LU";
+export const KIND_NAME: Record<SpikeKind, string> = { LB: "Long buildup", SB: "Short buildup", SC: "Short covering", LU: "Long unwinding" };
 export type Lean = "CE" | "PE" | "watch";
 
 export interface Spike {
@@ -71,10 +73,15 @@ const median = (xs: number[]) => {
 };
 
 export function classify(right: Right, oiChange: number, premChange: number): { kind: SpikeKind; lean: Lean } | null {
-  if (oiChange > 0 && premChange < 0) return { kind: "writing", lean: right === "CE" ? "PE" : "CE" };
-  if (oiChange < 0 && premChange > 0) return { kind: "covering", lean: right };
-  if (oiChange > 0 && premChange > 0) return { kind: "buying", lean: right };
-  return null; // unwinding or no premium change
+  if (!oiChange || !premChange) return null;
+  const kind: SpikeKind = oiChange > 0 ? (premChange > 0 ? "LB" : "SB") : premChange > 0 ? "SC" : "LU";
+  return { kind, lean: favours(right, kind) };
+}
+
+/** Which buy a buildup on this side favours. */
+export function favours(right: Right, kind: SpikeKind): Right {
+  const premiumUp = kind === "LB" || kind === "SC";
+  return premiumUp ? right : right === "CE" ? "PE" : "CE";
 }
 
 /**
@@ -178,8 +185,8 @@ export function oiChecks(rows: StrikeRow[], spot: number, w: Walls, recent: Spik
   const peWall = near("pe", false);
   const floorK = w.floor[w.floor.length - 1];
   const ceilK = w.ceiling[0];
-  const peCover = recent.some((s) => s.right === "PE" && s.kind === "covering" && !s.lowVolume);
-  const ceCover = recent.some((s) => s.right === "CE" && s.kind === "covering" && !s.lowVolume);
+  const peCover = recent.some((s) => s.right === "PE" && s.kind === "SC" && !s.lowVolume);
+  const ceCover = recent.some((s) => s.right === "CE" && s.kind === "SC" && !s.lowVolume);
   return {
     ce: [
       { ok: rising(floorK, "pe") === true, text: floorK ? `Put OI rising at the ${lvl(floorK)} floor` : "Put OI rising at the floor" },
@@ -211,4 +218,95 @@ export function readout(w: Walls): Readout | null {
     ce: `only on a bounce from ${lvl(lo === hiFloor ? lo : hiFloor - 50)}–${lvl(hiFloor)} while put OI keeps rising there.`,
     pe: `if ${lvl(lo)} PE writers exit: put OI falls and its premium jumps.`,
   };
+}
+
+/* ---------- OI through the day: blocks per strike, read and bias ---------- */
+
+/** Ignore OI changes smaller than this (1 lakh) when tagging a block. */
+export const MIN_TAG_OI = 1e5;
+
+export interface Block {
+  /** "HH:MM" start of the block. */
+  start: string;
+  oiChange: number;
+  premChange: number;
+  /** null when the OI change is under MIN_TAG_OI or the premium didn't move. */
+  tag: SpikeKind | null;
+}
+
+const OPEN_MIN = 9 * 60 + 15;
+const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+const minutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+
+/** Block start times from the open up to the last candle. */
+export function blockStarts(lastTime: string, size: number): string[] {
+  const out: string[] = [];
+  for (let m = OPEN_MIN; m <= minutes(lastTime); m += size) out.push(hhmm(m));
+  return out;
+}
+
+/**
+ * Today's 5-min candles grouped into `size`-minute blocks from 09:15. Each block's change is measured
+ * from the end of the block before (yesterday's close for the first one).
+ */
+export function toBlocks(right: Right, today: OiCandle[], prevOi: number | null, prevClose: number | null, size: number): Block[] {
+  const last = new Map<number, OiCandle>();
+  for (const c of today) last.set(Math.floor((minutes(c.time) - OPEN_MIN) / size), c);
+  const out: Block[] = [];
+  let oi = prevOi;
+  let prem = prevClose;
+  const n = today.length ? Math.floor((minutes(today[today.length - 1].time) - OPEN_MIN) / size) + 1 : 0;
+  for (let i = 0; i < n; i++) {
+    const c = last.get(i);
+    const start = hhmm(OPEN_MIN + i * size);
+    if (!c || oi == null || prem == null) {
+      out.push({ start, oiChange: 0, premChange: 0, tag: null });
+    } else {
+      const d = c.oi - oi;
+      const p = c.close - prem;
+      out.push({ start, oiChange: d, premChange: p, tag: Math.abs(d) >= MIN_TAG_OI ? (classify(right, d, p)?.kind ?? null) : null });
+    }
+    if (c) {
+      oi = c.oi;
+      prem = c.close;
+    }
+  }
+  return out;
+}
+
+export type Read = "Strong bull" | "Bull" | "Strong bear" | "Bear" | "Volatile" | "Range";
+
+/** One read from a strike's call tag and put tag in the same block. */
+export function cellRead(ce: SpikeKind | null, pe: SpikeKind | null): Read | null {
+  if (!ce && !pe) return null;
+  const ceBull = ce ? favours("CE", ce) === "CE" : null;
+  const peBull = pe ? favours("PE", pe) === "CE" : null;
+  if (ceBull == null || peBull == null) return (ceBull ?? peBull) ? "Bull" : "Bear";
+  if (ceBull && peBull) return pe === "SB" ? "Strong bull" : "Bull";
+  if (!ceBull && !peBull) return ce === "SB" ? "Strong bear" : "Bear";
+  // Both premiums up = volatile; both premiums down = range.
+  return ceBull ? "Volatile" : "Range";
+}
+
+export interface Bias {
+  label: "Bullish" | "Bearish" | "Neutral";
+  /** OI (quantity) that points to a CE buy and to a PE buy. */
+  ceSide: number;
+  peSide: number;
+  /** ceSide share, 0–100. */
+  pct: number;
+}
+
+/** Tagged OI changes pointing to CE vs PE. Above 60% on one side = Bullish or Bearish. */
+export function bias(items: { right: Right; tag: SpikeKind | null; oiChange: number }[]): Bias {
+  let ceSide = 0;
+  let peSide = 0;
+  for (const it of items) {
+    if (!it.tag) continue;
+    if (favours(it.right, it.tag) === "CE") ceSide += Math.abs(it.oiChange);
+    else peSide += Math.abs(it.oiChange);
+  }
+  const tot = ceSide + peSide;
+  const pct = tot ? Math.round((ceSide / tot) * 100) : 50;
+  return { label: !tot ? "Neutral" : pct > 60 ? "Bullish" : pct < 40 ? "Bearish" : "Neutral", ceSide, peSide, pct };
 }
