@@ -76,4 +76,16 @@ describe("tomorrow's plan", () => {
     const bull = tomorrowPlan(bars, [{ key: "c", label: "Test", ch }], stats, DEFAULT_SETTINGS, 13, null, undefined, undefined, "up");
     expect(bull.scenarios.every((sc) => sc.calls.every((t) => t.plan!.right === "CE"))).toBe(true);
   });
+
+  it("gives a flat day a two-sided plan: a CE above and a PE below", () => {
+    const flat = tomorrowPlan(bars, [{ key: "c", label: "Test", ch }], stats, DEFAULT_SETTINGS, 13, null, undefined, undefined, "none");
+    const both = flat.scenarios.filter((sc) => sc.calls.length === 2);
+    expect(flat.scenarios.every((sc) => sc.twoSided)).toBe(true);
+    expect(both.length).toBeGreaterThan(0);
+    for (const sc of both) {
+      const [ce, pe] = sc.calls;
+      expect([ce.side, pe.side]).toEqual(["up", "down"]);
+      expect(ce.trigger).toBeTruthy();
+    }
+  });
 });

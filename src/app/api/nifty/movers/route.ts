@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { marketOpen } from "@/lib/market-hours";
 import { NIFTY50_STOCKS } from "@/lib/symbols";
 import { NIFTY50_STOCKS as UNIVERSE } from "@/lib/nifty50";
-import { type Bar5, type MoversData, SECTORS, analyseStock, dayWindow, daysOf, parseYahoo5m, summarise } from "@/lib/movers";
+import { type Bar5, type MoversData, SECTORS, analyseStock, dayWindow, daysOf, parseYahoo5m, summarise, volumeZones } from "@/lib/movers";
 
 export const dynamic = "force-dynamic";
 
@@ -73,6 +73,8 @@ export async function GET(req: NextRequest) {
       .sort((a, b) => b.change - a.change),
     spikes: spikes.slice(0, 40),
     ...summarise(moves),
+    // Busiest Nifty price zones over the sessions loaded (up to the chosen day).
+    volZones: volumeZones(nifty.filter((b) => b.day <= day), stocks.map((s) => ({ code: s.code, bars: s.bars.filter((b) => b.day <= day) }))).slice(0, 8),
     updatedAt: Math.floor(Date.now() / 1000),
     industries: Object.fromEntries(industry),
   };

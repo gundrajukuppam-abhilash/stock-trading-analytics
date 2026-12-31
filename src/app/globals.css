@@ -486,3 +486,25 @@ select { height: 36px; border: 1px solid var(--border-2); border-radius: 10px; b
 .cf-tick { flex: 0 0 22px; width: 22px; height: 22px; margin: 0; accent-color: var(--accent); }
 .cf-trig { margin: 0; padding: 0; list-style: none; font-size: 13px; }
 .cf-trig li { display: grid; grid-template-columns: 48px 1fr auto; gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--border); }
+
+/* Levels + strategy pick (Trade setups, Nifty) */
+.lv { display: flex; flex-direction: column; gap: 8px; }
+.lv-read { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; }
+.lv-head { margin-top: 6px; text-transform: uppercase; letter-spacing: .04em; }
+.lv-list { display: flex; flex-direction: column; gap: 2px; }
+.lv-row { display: grid; grid-template-columns: 22px 64px 16px 1fr auto; align-items: center; gap: 6px; }
+.lv-n { font-size: 16px; font-weight: 700; }
+.lv-price { font-family: var(--font-num); font-weight: 700; }
+.lv-src { display: flex; flex-wrap: wrap; gap: 3px; }
+.lv-chip { font-size: 10px; padding: 1px 5px; border-radius: 6px; border: 1px solid var(--border); color: var(--text-3, var(--text-2)); opacity: .45; }
+.lv-chip.on { opacity: 1; color: var(--text-1, inherit); border-color: var(--accent); }
+.lv-str { font-size: 10px; letter-spacing: 1px; color: var(--accent); white-space: nowrap; }
+.lv-why { padding-left: 28px; margin-bottom: 4px; }
+.lv-now { font-family: var(--font-num); font-size: 13px; border-top: 1px dashed var(--accent); border-bottom: 1px dashed var(--accent); padding: 2px 0 2px 28px; margin: 2px 0 6px; }
+.lv-now span { font-size: 10px; color: var(--accent); font-weight: 700; margin-right: 4px; }
+.lv-picks { display: flex; flex-wrap: wrap; gap: 6px; }
+.lv-picks .btn.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.lv-fit.warn { color: var(--warn, #e0a040); }
+.lv-plan { border: 1px solid var(--border); background: var(--surface-0); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
+.lv-plan-head { display: flex; flex-direction: column; gap: 2px; margin-bottom: 4px; }
+.lv-plan-row { display: grid; grid-template-columns: 90px 1fr; gap: 8px; font-size: 13px; }

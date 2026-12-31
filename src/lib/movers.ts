@@ -200,6 +200,8 @@ export interface MoversData {
   top5Share: number;
   /** All 50 stocks' volume vs usual at this time, weighted by index weight. */
   volRatio: number | null;
+  /** Busiest Nifty price zones over the last few sessions. */
+  volZones?: VolumeZone[];
   updatedAt: number;
 }
 
@@ -223,4 +225,39 @@ export function summarise(stocks: StockMove[]): Pick<MoversData, "breadth" | "to
     top5Share: total > 0 ? top5 / total : 0,
     volRatio: wsum > 0 ? withVol.reduce((a, s) => a + s.weight * (s.volRatio as number), 0) / wsum : null,
   };
+}
+
+/** A Nifty price zone and how much of the recent trading (by index weight, vs each stock's normal) happened there. */
+export interface VolumeZone {
+  /** Middle of the zone. */
+  price: number;
+  /** Share of all activity in the window, 0–1. */
+  share: number;
+}
+
+/**
+ * Where Nifty traded most over the last sessions: every 5-minute slot's activity (the 50 stocks' volume vs
+ * each one's own average 5-minute volume, weighted by index weight) is put in the `bin`-point zone of Nifty's
+ * close in that slot. Returns zones busiest first.
+ */
+export function volumeZones(nifty: Bar5[], stocks: { code: string; bars: Bar5[] }[], bin = 25): VolumeZone[] {
+  const priceAt = new Map(nifty.map((b) => [`${b.day}|${b.min}`, b.c]));
+  const zones = new Map<number, number>();
+  let total = 0;
+  for (const s of stocks) {
+    const vols = s.bars.filter((b) => b.v > 0);
+    if (!vols.length) continue;
+    const avg = vols.reduce((a, b) => a + b.v, 0) / vols.length;
+    const w = weightOf(s.code);
+    for (const b of vols) {
+      const p = priceAt.get(`${b.day}|${b.min}`);
+      if (p == null) continue;
+      const z = Math.floor(p / bin) * bin + bin / 2;
+      const a = (w * b.v) / avg;
+      zones.set(z, (zones.get(z) ?? 0) + a);
+      total += a;
+    }
+  }
+  if (!total) return [];
+  return [...zones].map(([price, a]) => ({ price, share: a / total })).sort((x, y) => y.share - x.share);
 }

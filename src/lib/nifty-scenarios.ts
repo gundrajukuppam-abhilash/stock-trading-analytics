@@ -87,6 +87,8 @@ export interface Scenario {
   others: ScenarioTrade[];
   /** The best CE and the best PE from this open, favoured side first: either can trigger. */
   calls: ScenarioTrade[];
+  /** Flat day: a CE above and a PE below, whichever triggers first. */
+  twoSided?: boolean;
 }
 
 export { MIN_REWARD_RISK } from "./nifty-plan";
@@ -288,7 +290,7 @@ export function tomorrowPlan(
   records: Partial<Record<string, SetupRecord[]>> | null,
   f: Frame = NIFTY_15M,
   opt: OptionSpec = NIFTY_OPTIONS,
-  /** "none": a flat day, no call. */
+  /** "none": a flat day, a two-sided plan (CE if it breaks up, PE if it breaks down). */
   side: Side | null | "none" = null,
 ): { day: string; scenarios: Scenario[] } {
   const last = bars[bars.length - 1];
@@ -304,7 +306,12 @@ export function tomorrowPlan(
   const scenarios = opens.map(([kind, open, share]) => {
     const sz = { ...s, premiumOverride: null };
     const r = bestTrade(channels, open, x, day, f.tradeFrom, sz, vix, records, f, opt, side === "none" ? null : side, { low: open, high: open, adr });
-    if (side === "none") return { kind, open, share, notes: r.notes, best: null, others: [], calls: [] };
+    // A flat day has no lean, so it gets a two-sided plan: the best CE (if price breaks up) and the best PE (if down).
+    if (side === "none") {
+      const up = bestTrade(channels, open, x, day, f.tradeFrom, sz, vix, records, f, opt, "up", { low: open, high: open, adr }).best;
+      const dn = bestTrade(channels, open, x, day, f.tradeFrom, sz, vix, records, f, opt, "down", { low: open, high: open, adr }).best;
+      return { kind, open, share, notes: r.notes, best: null, others: [], calls: [up, dn].filter((t): t is ScenarioTrade => !!t), twoSided: true };
+    }
     return { kind, open, share, ...r, calls: r.best ? [r.best] : [] };
   });
   return { day, scenarios };
