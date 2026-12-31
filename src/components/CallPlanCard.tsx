@@ -128,7 +128,6 @@ const box: React.CSSProperties = {
 type Side = "up" | "down";
 const rightOf = (side: Side) => (side === "up" ? "CE" : "PE");
 const sideColor = (side: Side) => (side === "up" ? "var(--profit)" : "var(--loss)");
-const prem = (v: number | undefined) => (v === undefined ? "" : ` · ₹${v.toFixed(v < 100 ? 1 : 0)}`);
 
 /** Reward to risk from the chart levels: to T1 and to the final target. */
 const rr = (t: { entry: number; stop: number; t1?: number; target: number }) => {
@@ -164,8 +163,7 @@ function Rows({ rows }: { rows: [string, React.ReactNode, string?][] }) {
 /** The option to buy: lots, strike, CE/PE, expiry, premium. */
 function leg(p: CallPlan | null, sym: string, side: Side): string {
   if (!p) return `${sym} ${rightOf(side)} (set lot size in Chart settings)`;
-  const what = `${sym} ${p.strike} ${p.right} · ${shortDate(p.expiry)}`;
-  return p.lots > 0 ? `${p.lots} lot${p.lots > 1 ? "s" : ""} × ${what}${prem(p.premium)}` : `${what}${prem(p.premium)} (doesn't fit your limits)`;
+  return `${sym} ${p.strike} ${p.right} · ${shortDate(p.expiry)}`;
 }
 
 type CallLike = { side: Side; entry: number; stop: number; t1?: number; target: number; plan: CallPlan | null; strategy?: string };
@@ -178,9 +176,10 @@ function CallRows({ t, sym, entryLabel }: { t: CallLike; sym: string; entryLabel
       rows={[
         ["Strategy", t.strategy ?? "—"],
         ["Option", leg(p, sym, t.side)],
-        ["Entry", `${entryLabel} ${pts(t.entry)}`],
-        ["Stop loss", `${pts(t.stop)}${prem(p?.premiumStop)}`, "neg"],
-        ["Target", t.t1 !== undefined ? `T1 ${pts(t.t1)}${prem(p?.premiumT1)} · T2 ${pts(t.target)}${prem(p?.premiumTarget)}` : `${pts(t.target)}${prem(p?.premiumTarget)}`, "pos"],
+        ["Entry", <span key="e" className="lvl">{pts(t.entry)} <span className="muted small">{entryLabel.toLowerCase()}</span></span>],
+        ["Stop loss", <span key="s" className="lvl">{pts(t.stop)}</span>, "neg"],
+        ...(t.t1 !== undefined ? ([["Target 1", <span key="t1" className="lvl">{pts(t.t1)}</span>, "pos"]] as [string, React.ReactNode, string][]) : []),
+        [t.t1 !== undefined ? "Target 2" : "Target", <span key="t2" className="lvl">{pts(t.target)}</span>, "pos"],
         ["Risk : reward", rr(t)],
       ]}
     />
@@ -220,7 +219,8 @@ export function PlanPanel({
     const now = (ltp - open.entry) * (open.side === "up" ? 1 : -1) * p.delta * (p.cost / p.premium);
     const t1Done = open.t1Index !== undefined;
     return (
-      <div style={box}>
+      <div style={box} className="call-box">
+        <div className="call-kicker">Option buy</div>
         <Action text={`HOLD ${p.right}`} color={sideColor(open.side)} note={`exit by ${ctx.exit}`} />
         <CallRows t={{ ...open, t1: t1Done ? undefined : open.t1, strategy: openStrategy }} sym={ctx.sym} entryLabel="Bought at" />
         <Rows rows={[["Now", <>{pts(ltp)} · <span className={now > 0 ? "pos" : now < 0 ? "neg" : ""}>≈ {signedRs(now)}</span></>]]} />
@@ -231,7 +231,8 @@ export function PlanPanel({
   }
   if (today?.blocked)
     return (
-      <div style={box}>
+      <div style={box} className="call-box">
+        <div className="call-kicker">Option buy</div>
         <Action text="STOP" color="var(--loss)" note="daily limit reached · no new trades today" />
         {done}
       </div>
@@ -240,7 +241,8 @@ export function PlanPanel({
   const t = next[0];
   const flat = ctx.lean?.lean === "flat";
   return (
-    <div style={box}>
+    <div style={box} className="call-box">
+      <div className="call-kicker">Option buy</div>
       {t ? (
         <>
           <Action text={`BUY ${rightOf(t.side)}`} color={sideColor(t.side)} />
@@ -290,7 +292,8 @@ export function ScenarioPanel({
   const sub = (k: GapKind) => (k === "up" ? pct(stats.up.typical) : k === "down" ? pct(stats.down.typical) : "±0.2%");
   const t = sc.calls[0];
   return (
-    <div style={box}>
+    <div style={box} className="call-box">
+      <div className="call-kicker">Option buy · {shortDate(day)}</div>
       <div className="muted small">
         {shortDate(day)} · if it opens near {pts(sc.open)}
       </div>
@@ -320,28 +323,29 @@ const k = (n: number) => `₹${Math.round(n / 1000)}k`;
 export function SpreadPanel({ spread, flat, lotSize }: { spread: Spread | null; flat: boolean; lotSize: number }) {
   if (!spread)
     return flat ? (
-      <div style={{ ...box, marginTop: 8 }}>
+      <div style={box} className="call-box">
+        <div className="call-kicker">Spread</div>
         <Action text="NO SPREAD" note="flat day" />
       </div>
     ) : null;
   const s = spread;
   const [a, b] = SPREAD_LOTS;
-  const p = (v: number) => `₹${v.toFixed(v < 100 ? 1 : 0)}`;
   const stop = s.stopAt.every((x) => Number.isFinite(x)) ? ` · Nifty ≈ ${pts(s.stopAt[1])}–${pts(s.stopAt[0])}` : "";
   return (
-    <div style={{ ...box, marginTop: 8 }}>
+    <div style={box} className="call-box">
+      <div className="call-kicker">Spread</div>
       <Action text={s.kind === "bull put" ? "BULL PUT SPREAD" : "BEAR CALL SPREAD"} color={s.kind === "bull put" ? "var(--profit)" : "var(--loss)"} note={`${shortDate(s.expiry)} expiry`} />
       <Rows
         rows={[
-          ["Sell", `NIFTY ${s.sell} ${s.right} · ${p(s.sellPremium)}`],
-          ["Buy", `NIFTY ${s.buy} ${s.right} · ${p(s.buyPremium)}`],
-          ["Lots", `${a}–${b} × ${lotSize} · credit ≈ ${p(s.credit)}`],
+          ["Sell", `NIFTY ${s.sell} ${s.right}`],
+          ["Buy", `NIFTY ${s.buy} ${s.right}`],
+          ["Lots", `${a}–${b} × ${lotSize}`],
           ["Book profit", `${k(SPREAD_BOOK[0])}–${k(SPREAD_BOOK[1])}`, "pos"],
           ["Stop loss", `${k(SPREAD_STOP)} loss${stop}`, "neg"],
           ["Max loss", `${rs(s.maxLossUnit * lotSize * a)}–${rs(s.maxLossUnit * lotSize * b)}`, "neg"],
         ]}
       />
-      <div className="muted small">1 trade a day · stop for the week after {k(SPREAD_WEEK_STOP)} loss · premiums estimated, check Kite</div>
+      <div className="muted small">1 trade a day · stop for the week after {k(SPREAD_WEEK_STOP)} loss · check premiums on Kite</div>
     </div>
   );
 }

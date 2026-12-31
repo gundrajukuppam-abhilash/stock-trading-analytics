@@ -1,5 +1,7 @@
 "use client";
 
+import ListRow from "./ListRow";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type ScanSeries, loadScanBatch } from "@/lib/market-data";
 import { SCAN_UNIVERSE, type UniverseItem, shortSymbol } from "@/lib/nifty50";
@@ -343,18 +345,54 @@ export default function SignalsTab({ demo }: { demo: boolean }) {
       )}
 
       <div className="card">
-        <div className="filters">
-          <select value={filter} onChange={(e) => setFilter(e.target.value as Filter)}>
-            <option value="all">All 50 stocks</option>
-            <option value="active">Active trades</option>
-            <option value="fresh">New signals</option>
-            <option value="watch_long">Watch CE</option>
-            <option value="watch_short">Watch PE</option>
-          </select>
-          <input placeholder="Search" value={query} onChange={(e) => setQuery(e.target.value)} style={{ flex: "1 1 160px" }} />
-          <span className="muted small">{rows.length}</span>
+        <div className="card-head" style={{ flexWrap: "wrap" }}>
+          <h2>Live signals</h2>
+          <span className="muted small">tap a row for its chart · {rows.length} shown</span>
         </div>
-        <div className="table-wrap">
+        <div className="filters">
+          <div className="chips scroll" role="tablist" aria-label="Show">
+            {(
+              [
+                ["all", "All"],
+                ["active", "Active"],
+                ["fresh", "New"],
+                ["watch_long", "Watch CE"],
+                ["watch_short", "Watch PE"],
+              ] as [Filter, string][]
+            ).map(([k, l]) => (
+              <button key={k} className="chip" role="tab" aria-selected={filter === k} onClick={() => setFilter(k)}>
+                {l}
+              </button>
+            ))}
+          </div>
+          <label className="search" style={{ flex: "1 1 160px" }}>
+            <input placeholder="Search symbol" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search symbol" />
+          </label>
+        </div>
+        <div className="phone-only">
+          {rows.map(({ u, r }) => (
+            <button key={u.symbol} type="button" className="list-btn" onClick={() => r && setSelected(u.symbol)}>
+              <ListRow
+                title={shortSymbol(u.symbol)}
+                sub={
+                  r ? (
+                    <>
+                      <BiasPill b={r.context?.weeklyBias} short /> <BiasPill b={r.context?.dailyBias} short /> {fmtPx(r.lastPrice)}{" "}
+                      <span className={r.changePct == null ? "" : r.changePct >= 0 ? "pos" : "neg"}>
+                        {r.changePct == null ? "" : `${r.changePct >= 0 ? "+" : ""}${r.changePct.toFixed(2)}%`}
+                      </span>
+                    </>
+                  ) : (
+                    (errors.get(u.symbol) ?? (progress ? "Loading…" : "No data"))
+                  )
+                }
+                value={r ? <SetupPill s={r.setup} /> : null}
+                note={r?.latest ? <SignalCell t={r.latest} sessionDate={r.sessionDate} /> : null}
+              />
+            </button>
+          ))}
+        </div>
+        <div className="table-wrap desk-only">
           <table className="scan-table">
             <thead>
               <tr>

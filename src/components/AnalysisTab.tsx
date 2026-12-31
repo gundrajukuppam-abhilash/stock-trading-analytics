@@ -54,13 +54,21 @@ export default function AnalysisTab({ trades }: { trades: Trade[] }) {
   return (
     <div className="stack">
       <div className="filters" role="group" aria-label="Filters">
-        <select value={period} onChange={(e) => setPeriod(e.target.value as Period)} aria-label="Period">
-          <option value="all">All time</option>
-          <option value="fy">This financial year</option>
-          <option value="lastfy">Last financial year</option>
-          <option value="90">Last 90 days</option>
-          <option value="30">Last 30 days</option>
-        </select>
+        <div className="chips scroll" role="tablist" aria-label="Period">
+          {(
+            [
+              ["all", "All time"],
+              ["fy", "This FY"],
+              ["lastfy", "Last FY"],
+              ["90", "90 days"],
+              ["30", "30 days"],
+            ] as [Period, string][]
+          ).map(([k, l]) => (
+            <button key={k} className="chip" role="tab" aria-selected={period === k} onClick={() => setPeriod(k)}>
+              {l}
+            </button>
+          ))}
+        </div>
         <select value={segment} onChange={(e) => setSegment(e.target.value)} aria-label="Instrument">
           <option value="all">All instruments</option>
           <option value="EQUITY">Equity</option>
@@ -94,8 +102,8 @@ export default function AnalysisTab({ trades }: { trades: Trade[] }) {
           </div>
 
           {a.insights.length > 0 && (
-            <section>
-              <h2 style={{ marginBottom: 10 }}>What stands out</h2>
+            <section className="card">
+              <h2 style={{ marginBottom: 12 }}>What stands out</h2>
               <div className="insights">
                 {a.insights.map((i) => (
                   <div key={i.title} className={`insight ${i.tone}`}>
@@ -110,6 +118,7 @@ export default function AnalysisTab({ trades }: { trades: Trade[] }) {
             </section>
           )}
 
+          <div className="grid grid-2">
           <div className="card">
             <div className="card-head">
               <h2>Cumulative P&amp;L</h2>
@@ -130,6 +139,7 @@ export default function AnalysisTab({ trades }: { trades: Trade[] }) {
               <Legend />
             </div>
             <DailyPnlBars data={a.daily} />
+          </div>
           </div>
 
           <div className="grid grid-2">

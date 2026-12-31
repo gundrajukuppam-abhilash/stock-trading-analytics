@@ -44,6 +44,27 @@ import { type PanelCtx, PlanPanel, ScenarioPanel, SpreadPanel, useTraderSettings
 import { spreadFor } from "@/lib/nifty-spread";
 import CandleChart, { type ChannelDraw } from "./CandleChart";
 import Info from "./Info";
+import { FundsSizing, SetupChecklist, type CheckItem, checklistArmed, useManualTicks } from "./SetupExtras";
+import { type DailyBar, type PeriodKind, moveStats, periodMoves } from "@/lib/nifty-stats";
+
+interface SigmaLevels {
+  /** Reference close (yesterday, last week, last month) and 1σ as a fraction, per period. */
+  [k: string]: { ref: number; sd: number; avg: number };
+}
+
+/** Day, week and month ±1σ bands from the last 10 years of daily closes. */
+function sigmaLevels(bars: DailyBar[]): SigmaLevels {
+  const last = bars[bars.length - 1].date;
+  const cutoff = `${Number(last.slice(0, 4)) - 10}${last.slice(4)}`;
+  const out: SigmaLevels = {};
+  for (const k of ["day", "week", "month"] as PeriodKind[]) {
+    const all = periodMoves(bars, k);
+    const st = moveStats(all.slice(0, -1).filter((m) => m.start >= cutoff), k);
+    if (st) out[k] = { ref: all[all.length - 1].prevClose, sd: st.stdev, avg: st.meanAbs };
+  }
+  return out;
+}
+const SIGMA_NAME: Record<PeriodKind, string> = { day: "Day", week: "Week", month: "Month" };
 
 type AutoKey = "rising" | "falling" | "intraday";
 type AutoSet = Record<AutoKey, { label: string; color: string; about: string; find: ChannelFinder }>;
@@ -111,7 +132,22 @@ function loadJson<T>(key: string, fallback: T): T {
 
 const TAP_HINT = ["Tap the first point of one line", "Tap a second point on the same line", "Tap the opposite line to set the width"];
 
-export default function NiftyChannels() {
+export default function NiftyChannels({ funds = null }: { funds?: number | null }) {
+  const [sigma, setSigma] = useState<SigmaLevels | null>(null);
+  const [sigmaOn, setSigmaOn] = useState<Record<PeriodKind, boolean>>({ day: true, week: false, month: false });
+  const [manual, setManual] = useManualTicks();
+  /** Set while rendering when every checklist item ticks; the effect below sends the alert once. */
+  const readyRef = useRef<{ tag: string; title: string; body: string } | null>(null);
+  useEffect(() => {
+    let live = true;
+    fetch("/api/nifty/history")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => live && j?.bars && setSigma(sigmaLevels(j.bars)))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
   const [pickSym, setPickSym] = useState<{ symbol: string; tf: FrameId }>({ symbol: NIFTY.code, tf: "15m" });
   const { symbol, tf } = pickSym;
   const sym = symbolOf(symbol) ?? NIFTY;
@@ -128,6 +164,10 @@ export default function NiftyChannels() {
   const [vix, setVix] = useState<number | null>(null);
   const [volRank, setVolRank] = useState<number | null>(null);
   const alerts = useAlerts();
+  useEffect(() => {
+    const r = readyRef.current;
+    if (r && checklistArmed()) alerts.notify(r.tag, r.title, r.body);
+  });
   const [now, setNow] = useState(nowSec());
   const [sessions, setSessions] = useState(10);
   const show: Record<string, boolean> = { rising: true, falling: true, intraday: true, drawn: true };
@@ -529,12 +569,72 @@ export default function NiftyChannels() {
   // Change vs the official previous close (from the live feed) when it's known, else the candles' own.
   const prevClose = tick?.prevClose && last.day === istParts(tick.at).day ? tick.prevClose : frame.intraday ? ([...bars].reverse().find((b) => b.day < last.day)?.close ?? null) : (bars[n - 2]?.close ?? null);
   const change = prevClose ? ltp - prevClose : null;
+  // Day / week / month ±1σ levels (Nifty only), dotted amber.
+  const sigmaLines =
+    isNifty && sigma
+      ? (["day", "week", "month"] as PeriodKind[])
+          .filter((k) => sigmaOn[k] && sigma[k])
+          .flatMap((k) => {
+            const { ref, sd } = sigma[k];
+            return [
+              { key: `sg${k}+`, from: 0, price: ref * (1 + sd), label: `${SIGMA_NAME[k]} +1σ ${fmt(ref * (1 + sd))}`, color: "var(--amber)", dash: true },
+              { key: `sg${k}-`, from: 0, price: ref * (1 - sd), label: `${SIGMA_NAME[k]} −1σ ${fmt(ref * (1 - sd))}`, color: "var(--amber)", dash: true },
+            ];
+          })
+      : [];
+
+  // Entry checklist for the call that's next (or held).
+  const cand = open ?? nextLive;
+  const avgPx = sessionAverage(bars, n - 1);
+  const dayRet = prevClose ? ltp / prevClose - 1 : 0;
+  const daySd = isNifty ? (sigma?.day?.sd ?? null) : null;
+  const leanS = ctx.lean ? leanSide(ctx.lean.lean) : null;
+  const rrT2 = cand ? Math.abs(cand.target - cand.entry) / (Math.abs(cand.entry - cand.stop) || 1) : 0;
+  const ist = istParts(nowSec());
+  const checks: CheckItem[] = cand
+    ? [
+        {
+          key: "lean",
+          label: `Day lean ${cand.side === "up" ? "positive" : "negative"}`,
+          detail: ctx.lean ? `lean ${ctx.lean.lean} · 1h, 1D and 1W channels` : "no lean on this chart",
+          ok: !!leanS && leanS === cand.side,
+        },
+        {
+          key: "near",
+          label: open ? "Entry taken" : `Price at the entry line`,
+          detail: `entry ${fmt(cand.entry)} · now ${fmt(ltp)}`,
+          ok: !!open || Math.abs(ltp - cand.entry) / cand.entry < 0.0015,
+        },
+        {
+          key: "vwap",
+          label: cand.side === "up" ? "Above the day's average price" : "Below the day's average price",
+          detail: avgPx ? `average ${fmt(avgPx)}` : "not enough candles yet",
+          ok: !!avgPx && (cand.side === "up" ? ltp > avgPx : ltp < avgPx),
+        },
+        {
+          key: "range",
+          label: "Inside today's normal range",
+          detail: daySd ? `move ${(dayRet * 100).toFixed(2)}% vs 1σ ${(daySd * 100).toFixed(2)}%` : todayRange?.adr ? `range so far ${fmt(todayRange.high - todayRange.low)} vs avg ${fmt(todayRange.adr)}` : "—",
+          ok: daySd ? Math.abs(dayRet) < daySd : !!todayRange?.adr && todayRange.high - todayRange.low < todayRange.adr,
+        },
+        { key: "rr", label: "Risk : reward to T2 at least 1:1.5", detail: `1:${rrT2.toFixed(1)}`, ok: rrT2 >= 1.5 },
+        { key: "event", label: "No big event in the next 15 min", detail: "tick it yourself · resets daily", ok: !!manual.event, manual: true },
+      ]
+    : [];
+  const ready = checks.length > 0 && checks.every((c) => c.ok);
+  const readyTag = cand ? `ready-${last.day}-${sym.code}-${Math.round(cand.entry)}` : "";
+  readyRef.current =
+    ready && !open && cand
+      ? { tag: readyTag, title: `All ticks · BUY ${cand.side === "up" ? "CE" : "PE"} ${sym.code}`, body: `Entry ${fmt(cand.entry)} · SL ${fmt(cand.stop)} · T2 ${fmt(cand.target)}` }
+      : null;
+  const riskPerLot = cand?.plan && sized.lotSize > 0 ? Math.abs(cand.entry - cand.stop) * cand.plan.delta * sized.lotSize : null;
+
   const isOpen = marketOpen();
   const asOf = updated ? new Date(updated + 19800 * 1000).toISOString().slice(11, 19) : null;
 
   return (
-    <div className="stack">
-      <div className="card">
+    <div className="setups-grid">
+      <div className="card setups-chart">
         <ChartPicker symbol={symbol} tf={tf} onChange={choose} bare />
         {/* Price, live status and Refresh first: the one place to look. */}
         <div className="live-bar">
@@ -598,6 +698,16 @@ export default function NiftyChannels() {
           </div>
         </div>
 
+        {isNifty && sigma && (
+          <div className="chips" style={{ marginBottom: 8, alignItems: "center" }} aria-label="σ levels on the chart">
+            <span className="muted small">σ levels:</span>
+            {(["day", "week", "month"] as PeriodKind[]).map((k) => (
+              <button key={k} className="chip sigma-chip" aria-pressed={sigmaOn[k]} onClick={() => setSigmaOn({ ...sigmaOn, [k]: !sigmaOn[k] })}>
+                {SIGMA_NAME[k]} ±1σ
+              </button>
+            ))}
+          </div>
+        )}
         {taps && (
           <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8 }}>
             <span className="status" style={{ borderColor: "var(--series-2)" }}>
@@ -627,7 +737,7 @@ export default function NiftyChannels() {
           onPick={taps ? pick : undefined}
           draft={(taps ?? []).filter((t) => t.i >= start).map((t) => ({ i: t.i - start, price: t.price }))}
           trades={marks}
-          lines={shownView === "tomorrow" ? tomorrowLines : planLines}
+          lines={[...sigmaLines, ...(shownView === "tomorrow" ? tomorrowLines : planLines)]}
           points={shownView === "tomorrow" ? gapPoints : []}
           forming={!!formingBar}
           overlay={
@@ -656,18 +766,22 @@ export default function NiftyChannels() {
             Middle line
           </span>
         </div>
+        {brokenDrawn > 0 && <div className="muted small" style={{ marginTop: 6 }}>A channel you drew starts before this data — draw it again.</div>}
+      </div>
+      <div className="stack setups-side">
         {frame.intraday && (
-          // Today's running session or tomorrow's plan, under the chart.
-          <div style={{ marginTop: 10, maxWidth: 460 }}>
-            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 6 }}>
-              <div className="seg" role="tablist" aria-label="Call panel" style={{ display: "inline-flex" }}>
+          // Today's running session or tomorrow's plan, beside the chart.
+          <div className="card">
+            <div style={{ marginBottom: 12 }}>
+              <div className="seg" role="tablist" aria-label="Call panel" style={{ display: "flex" }}>
                 {(["today", "tomorrow"] as const).map((v) => (
-                  <button key={v} role="tab" aria-selected={shownView === v} onClick={() => setView(v)} style={{ padding: "3px 12px" }}>
+                  <button key={v} role="tab" aria-selected={shownView === v} onClick={() => setView(v)} style={{ flex: 1 }}>
                     {v === "today" ? (open ? "Today ▲ in trade" : "Today") : "Tomorrow"}
                   </button>
                 ))}
               </div>
             </div>
+            <div className={isNifty ? "call-grid" : undefined}>
             {shownView === "today" ? (
               <PlanPanel
                 today={sessionDone && today ? { ...today, open: null, blocked: null } : today}
@@ -698,9 +812,28 @@ export default function NiftyChannels() {
                 : tomorrow && picked && tomorrowCtx.lean && (
                     <SpreadPanel spread={spreadFor(tomorrowCtx.lean.lean, picked.open, tomorrow.day, "09:15", vol, sized.lotSize)} flat={tomorrowCtx.lean.lean === "flat"} lotSize={sized.lotSize} />
                   ))}
+            </div>
           </div>
         )}
-        {brokenDrawn > 0 && <div className="muted small" style={{ marginTop: 6 }}>A channel you drew starts before this data — draw it again.</div>}
+        {frame.intraday && shownView === "today" && !sessionDone && checks.length > 0 && (
+          <SetupChecklist
+            title={`For ${cand?.side === "up" ? "Buy CE" : "Buy PE"} at ${fmt(cand?.entry ?? 0)}`}
+            items={checks}
+            onManual={setManual}
+            alertsOn={alerts.on}
+            onArm={alerts.toggle}
+          />
+        )}
+        <FundsSizing
+          funds={funds ?? trader.capital}
+          fromKite={funds != null}
+          usedToday={null}
+          riskPerLot={riskPerLot}
+          maxLots={trader.maxLots}
+          stopPts={cand ? Math.abs(cand.entry - cand.stop) : null}
+          lotSize={isNifty ? trader.lotSize : sized.lotSize || trader.lotSize}
+          dailyLoss={trader.dailyLoss}
+        />
       </div>
     </div>
   );
