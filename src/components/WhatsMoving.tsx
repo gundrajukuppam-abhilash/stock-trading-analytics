@@ -450,6 +450,7 @@ function News() {
   const [error, setError] = useState<string | null>(null);
   const [kind, setKind] = useState<(typeof KINDS)[number]>("All");
   const [seen, setSeen] = useState<Set<string>>(new Set());
+  const [more, setMore] = useState(false);
   useEffect(() => {
     let live = true;
     const load = async () => {
@@ -475,13 +476,15 @@ function News() {
       clearInterval(id);
     };
   }, []);
-  const list = (items ?? []).filter((n) => kind === "All" || n.kind === kind).slice(0, 12);
+  const all = (items ?? []).filter((n) => kind === "All" || n.kind === kind);
+  const list = more ? all : all.slice(0, 12);
+  const sources = new Set((items ?? []).map((n) => n.source)).size;
   return (
     <div className="card">
       <div className="card-head" style={{ flexWrap: "wrap" }}>
         <div>
           <h2>News · live</h2>
-          <div className="muted small">Only news that can move Indian markets · updates every minute</div>
+          <div className="muted small">Only news that can move Indian markets · {sources ? `${sources} sources · ` : ""}updates every minute</div>
         </div>
         <div className="chips scroll" role="tablist" aria-label="News type">
           {KINDS.map((k) => (
@@ -520,6 +523,11 @@ function News() {
           </span>
         </article>
       ))}
+      {all.length > 12 ? (
+        <button className="chip" style={{ marginTop: 8 }} onClick={() => setMore((m) => !m)}>
+          {more ? "Show less" : `Show all ${all.length}`}
+        </button>
+      ) : null}
     </div>
   );
 }
