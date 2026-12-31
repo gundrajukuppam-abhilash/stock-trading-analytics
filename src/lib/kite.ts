@@ -82,6 +82,15 @@ export const kite = {
       `/quote/ohlc?${instruments.map((i) => `i=${encodeURIComponent(i)}`).join("&")}`,
       { accessToken: t },
     ),
+  /** Full quote: last price, volume, open interest and previous close. Up to 500 instruments. */
+  quote: (t: string, instruments: string[]) =>
+    call<Record<string, KiteQuote>>(`/quote?${instruments.map((i) => `i=${encodeURIComponent(i)}`).join("&")}`, { accessToken: t }),
+  /** Candles with open interest as a 7th column (F&O contracts). */
+  historicalOi: (t: string, token: number, interval: string, from: string, to: string) =>
+    call<{ candles: [string, number, number, number, number, number, number][] }>(
+      `/instruments/historical/${token}/${interval}?${new URLSearchParams({ from, to, oi: "1" })}`,
+      { accessToken: t },
+    ),
   /** OHLCV candles. from/to are "YYYY-MM-DD HH:MM:SS" (IST). Needs historical-data access on the Kite app. */
   historical: (t: string, token: number, interval: string, from: string, to: string) =>
     call<{ candles: [string, number, number, number, number, number][] }>(
@@ -102,6 +111,14 @@ export const parseKiteCandles = (rows: [string, number, number, number, number, 
   }));
 
 // ---- Response shapes (only the fields we use) ----
+
+export interface KiteQuote {
+  instrument_token: number;
+  last_price: number;
+  volume?: number;
+  oi?: number;
+  ohlc: { open: number; high: number; low: number; close: number };
+}
 
 export interface KiteProfile {
   user_id: string;
