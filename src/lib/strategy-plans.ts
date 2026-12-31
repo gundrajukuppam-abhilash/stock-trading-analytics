@@ -48,6 +48,8 @@ export interface Trade {
   /** e.g. "Sell 25300 CE · Buy 25500 CE". */
   legs: string;
   rows: [string, string, ("pos" | "neg")?][];
+  /** Lines to draw on the chart when the user picks this strategy. */
+  lines: { label: string; price: number; kind: "entry" | "stop" | "target" }[];
 }
 
 export interface Plan {
@@ -116,6 +118,7 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
       title: "BUY CE",
       tone: "pos",
       legs: `Buy NIFTY ${up50(entry)} CE`,
+      lines: [{ label: "Buy CE", price: entry, kind: "entry" }, { label: "SL", price: stop, kind: "stop" }, { label: "T1", price: t1, kind: "target" }, { label: "T2", price: Math.max(t1, t2), kind: "target" }],
       rows: [
         ["Enter", `price dips to ${tag(s1)}, then a green 15m close above ${lv(entry)}`],
         ["Stop", `15m close below ${lv(stop)}`, "neg"],
@@ -134,6 +137,7 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
       title: "BUY PE",
       tone: "neg",
       legs: `Buy NIFTY ${dn50(entry)} PE`,
+      lines: [{ label: "Buy PE", price: entry, kind: "entry" }, { label: "SL", price: stop, kind: "stop" }, { label: "T1", price: t1, kind: "target" }, { label: "T2", price: Math.min(t1, t2), kind: "target" }],
       rows: [
         ["Enter", `price rises to ${tag(r1)}, then a red 15m close below ${lv(entry)}`],
         ["Stop", `15m close above ${lv(stop)}`, "neg"],
@@ -151,6 +155,7 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
       title: "SELL CE",
       tone: "neg",
       legs: `Sell NIFTY ${strike} CE`,
+      lines: [{ label: `Sell ${strike} CE`, price: r1.price, kind: "entry" }, { label: "SL", price: stop, kind: "stop" }, { label: "Target", price: target, kind: "target" }],
       rows: [
         ["Enter", `price rises to ${tag(r1)}, then a red 15m close below it`],
         ["Stop", `15m close above ${lv(stop)}`, "neg"],
@@ -168,6 +173,7 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
       title: "SELL PE",
       tone: "pos",
       legs: `Sell NIFTY ${strike} PE`,
+      lines: [{ label: `Sell ${strike} PE`, price: s1.price, kind: "entry" }, { label: "SL", price: stop, kind: "stop" }, { label: "Target", price: target, kind: "target" }],
       rows: [
         ["Enter", `price dips to ${tag(s1)}, then a green 15m close above it`],
         ["Stop", `15m close below ${lv(stop)}`, "neg"],
@@ -194,6 +200,7 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
       title: "BEAR CALL SPREAD",
       tone: "neg",
       legs: `Sell ${sell} CE · Buy ${buy} CE`,
+      lines: [{ label: "Bear call", price: r1.price, kind: "entry" }, { label: "Exit", price: sell, kind: "stop" }, ...(s1 ? [{ label: "Book", price: s1.price, kind: "target" as const }] : [])],
       rows: [
         ["Enter", `price rises to ${tag(r1)}, then a red 15m close below it`],
         ["Exit", `15m close above ${lv(sell)}`, "neg"],
@@ -211,6 +218,7 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
       title: "BULL PUT SPREAD",
       tone: "pos",
       legs: `Sell ${sell} PE · Buy ${buy} PE`,
+      lines: [{ label: "Bull put", price: s1.price, kind: "entry" }, { label: "Exit", price: sell, kind: "stop" }, ...(r1 ? [{ label: "Book", price: r1.price, kind: "target" as const }] : [])],
       rows: [
         ["Enter", `price dips to ${tag(s1)}, then a green 15m close above it`],
         ["Exit", `15m close below ${lv(sell)}`, "neg"],
@@ -259,7 +267,8 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
         title: "IRON CONDOR",
         tone: "neutral",
         legs: `Sell ${ce} CE · Buy ${ce + SPREAD_WIDTH} CE · Sell ${pe} PE · Buy ${pe - SPREAD_WIDTH} PE`,
-        rows: [
+        lines: [{ label: `Exit above`, price: ce, kind: "stop" }, { label: `Exit below`, price: pe, kind: "stop" }],
+      rows: [
           ["Enter", `after 09:45 if Nifty is between ${tag(s1)} and ${tag(r1)}`],
           ["Exit", `15m close above ${lv(ce)} or below ${lv(pe)}`, "neg"],
           ...money(cr),
@@ -274,7 +283,8 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
         title: "BUY STRADDLE",
         tone: "neutral",
         legs: `Buy ${atm} CE · Buy ${atm} PE`,
-        rows: [
+        lines: [{ label: "Straddle", price: atm, kind: "entry" }, { label: "Exit", price: r1.price, kind: "target" }, { label: "Exit", price: s1.price, kind: "target" }],
+      rows: [
           ["Enter", `at the open, between ${tag(s1)} and ${tag(r1)}`],
           ["Exit", `when Nifty reaches ${tag(r1)} or ${tag(s1)}`, "pos"],
           ["Stop", "still between them at 12:30: exit both", "neg"],
