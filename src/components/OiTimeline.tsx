@@ -29,8 +29,10 @@ const WINS: [Win, string][] = [
   ["30", "30 min"],
   ["day", "Today"],
 ];
-/** Strikes each side of ATM in the grid. */
-const REACH = 2;
+type Count = 5 | 10 | 15;
+const COUNTS: Count[] = [5, 10, 15];
+/** Strikes below / above ATM for each count: 5 = ATM ±2, 10 = ATM −5 to +4, 15 = ATM ±7. */
+const SPAN: Record<Count, [number, number]> = { 5: [2, 2], 10: [5, 4], 15: [7, 7] };
 
 const READ_BG: Record<Read, string> = {
   "Strong bull": "rgba(52,211,153,.42)",
@@ -42,11 +44,13 @@ const READ_BG: Record<Read, string> = {
 };
 const CE_C = "#FB923C";
 const PE_C = "#60A5FA";
+const SPOT_C = "#FDE047";
 
 const lakhs = (n: number) => {
   const v = Math.abs(n) / 1e5;
   return `${n > 0 ? "+" : n < 0 ? "−" : ""}${v >= 9.5 ? v.toFixed(0) : v.toFixed(1)}`;
 };
+const oiL = (n: number | null | undefined) => (n == null ? "—" : (n / 1e5).toFixed(0));
 const lvl = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 0 });
 
 /**
@@ -68,16 +72,19 @@ export default function OiTimeline({
   loading: boolean;
   onRefresh: () => void;
 }) {
-  const [win, setWin] = useState<Win>("15");
+  const [win, setWin] = useState<Win>("5");
+  const [count, setCount] = useState<Count>(5);
   const scroller = useRef<HTMLDivElement>(null);
   const size = win === "day" ? 30 : Number(win);
 
   const view = useMemo(() => {
     const step = 50;
     const atm = Math.round(spot / step) * step;
+    // Strikes follow spot: centred on the live ATM, so they move as Nifty moves.
+    const [below, above] = SPAN[count];
     const strikes = rows
       .map((r) => r.strike)
-      .filter((k) => Math.abs(k - atm) <= REACH * step)
+      .filter((k) => k >= atm - below * step && k <= atm + above * step)
       .sort((a, b) => b - a);
     const byStrike = new Map(rows.map((r) => [r.strike, r]));
     const lastTime = Object.values(series).reduce((m, s) => {
@@ -93,7 +100,11 @@ export default function OiTimeline({
     };
     const grid = strikes.map((k) => {
       const r = byStrike.get(k)!;
-      return { strike: k, ce: sideBlocks(r.ce, "CE", size), pe: sideBlocks(r.pe, "PE", size) };
+      const side = (q: StrikeRow["ce"]) => {
+        const s = q && series[q.token];
+        return { start: s?.prevOi ?? null, now: s?.today[s.today.length - 1]?.oi ?? null };
+      };
+      return { strike: k, ce: sideBlocks(r.ce, "CE", size), pe: sideBlocks(r.pe, "PE", size), ceEnds: side(r.ce), peEnds: side(r.pe) };
     });
 
     const n = series[niftyToken];
@@ -111,9 +122,6 @@ export default function OiTimeline({
         { right: "PE" as Right, tag: g.pe?.[i]?.tag ?? null, oiChange: g.pe?.[i]?.oiChange ?? 0 },
       ])),
     );
-    // Bar scale: a half-cell is the 90th-percentile change, so a few big moves don't flatten the rest.
-    const moves = grid.flatMap((g) => [...(g.ce ?? []), ...(g.pe ?? [])].map((b) => Math.abs(b.oiChange))).sort((a, b) => a - b);
-    const scale = Math.max(5e5, moves[Math.floor(moves.length * 0.9)] ?? 0);
 
     // Bias now: the latest block of the window (Today = since yesterday's close).
     const nowSize = win === "day" ? 24 * 60 : Number(win);
@@ -145,8 +153,8 @@ export default function OiTimeline({
       return { tag: best[0], oi: best[1].oi, from: ks[0], to: ks[ks.length - 1] };
     };
     const nowFrom = win === "day" ? "Yesterday's close" : blockStarts(lastTime, nowSize).slice(-1)[0];
-    return { strikes, starts, grid, niftyAt, atmAt, colBias, scale, now, ceTop: top("CE"), peTop: top("PE"), nowFrom, lastTime };
-  }, [rows, series, spot, niftyToken, size, win]);
+    return { strikes, step, starts, grid, niftyAt, atmAt, colBias, now, ceTop: top("CE"), peTop: top("PE"), nowFrom, lastTime };
+  }, [rows, series, spot, niftyToken, size, win, count]);
 
   useEffect(() => {
     const el = scroller.current;
@@ -162,13 +170,20 @@ export default function OiTimeline({
 
   return (
     <section className="card stack" style={{ gap: 14 }}>
-      <div className="card-head">
+      <div className="card-head" style={{ flexWrap: "wrap", gap: 8 }}>
         <h3 style={{ margin: 0, fontSize: 16 }}>OI through the day</h3>
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <div className="seg" role="tablist" aria-label="Window">
             {WINS.map(([w, label]) => (
               <button key={w} role="tab" aria-selected={win === w} onClick={() => setWin(w)}>
                 {label}
+              </button>
+            ))}
+          </div>
+          <div className="seg" role="tablist" aria-label="Strikes">
+            {COUNTS.map((c) => (
+              <button key={c} role="tab" aria-selected={count === c} onClick={() => setCount(c)}>
+                {c}
               </button>
             ))}
           </div>
@@ -202,8 +217,9 @@ export default function OiTimeline({
       </div>
 
       <div className="small muted">
-        Each cell: <span style={{ color: CE_C }}>left bar CE</span>, <span style={{ color: PE_C }}>right bar PE</span>. Up = OI added, down = removed (lakh), with
-        its tag. Colour = the read. White box = ATM.
+        Each cell, in lakh: <span style={{ color: CE_C }}>CE OI</span> and <span style={{ color: PE_C }}>PE OI</span> at the end of the block, with the
+        change in the block and its tag. Colour = the read. White box = ATM. <span style={{ color: SPOT_C }}>Dotted line</span> = where Nifty was.
+        Start = yesterday&apos;s close OI; Now = latest OI and net change since Start.
       </div>
       <div className="oit-legend small muted">
         {(Object.keys(READ_BG) as Read[]).map((r) => (
@@ -215,27 +231,37 @@ export default function OiTimeline({
       </div>
 
       <div className="oit-scroll" ref={scroller}>
-        <div className="oit-grid" style={{ gridTemplateColumns: `var(--oit-k) repeat(${view.starts.length}, var(--oit-w))` }}>
-          <span className="oit-k muted">Time</span>
-          {view.starts.map((t) => (
-            <span key={t} className="oit-h muted">
-              {t}
-            </span>
-          ))}
-          <span className="oit-k muted">Nifty</span>
-          {view.niftyAt.map((v, i) => (
-            <span key={i} className="oit-h" style={{ fontWeight: 600 }}>
-              {v == null ? "—" : lvl(v)}
-            </span>
-          ))}
-          <span className="oit-k muted">Bias</span>
-          {view.colBias.map((b, i) => (
-            <span key={i} className={`oit-b ${b.label === "Bullish" ? "bull" : b.label === "Bearish" ? "bear" : ""}`}>
-              {b.label === "Bullish" ? "Bull" : b.label === "Bearish" ? "Bear" : "Mix"}
-            </span>
-          ))}
+        <div className="oit-grid" style={{ gridTemplateColumns: `var(--oit-k) var(--oit-s) repeat(${view.starts.length}, var(--oit-w)) var(--oit-n)` }}>
+          <div className="oit-top oit-k muted">
+            <span>Time</span>
+            <span>Nifty</span>
+            <span>Bias</span>
+          </div>
+          <div className="oit-top oit-fix oit-start">
+            <b>Start</b>
+            <span className="muted">Yday close</span>
+            <span className="muted">OI</span>
+          </div>
+          {view.starts.map((t, i) => {
+            const b = view.colBias[i];
+            const v = view.niftyAt[i];
+            return (
+              <div key={t} className="oit-top">
+                <span className="muted">{t}</span>
+                <span style={{ fontWeight: 600 }}>{v == null ? "—" : lvl(v)}</span>
+                <span className={`oit-b ${b.label === "Bullish" ? "bull" : b.label === "Bearish" ? "bear" : ""}`}>
+                  {b.label === "Bullish" ? "Bull" : b.label === "Bearish" ? "Bear" : "Mix"}
+                </span>
+              </div>
+            );
+          })}
+          <div className="oit-top oit-fix oit-now">
+            <b>Now</b>
+            <span className="muted">{view.lastTime}</span>
+            <span className="muted">net vs start</span>
+          </div>
           {view.grid.map((g) => (
-            <Row key={g.strike} g={g} atmAt={view.atmAt} scale={view.scale} n={view.starts.length} />
+            <Row key={g.strike} g={g} atmAt={view.atmAt} niftyAt={view.niftyAt} spot={spot} step={view.step} n={view.starts.length} />
           ))}
         </div>
       </div>
@@ -273,47 +299,79 @@ export default function OiTimeline({
         .oit-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; }
         .oit-legend span { display: flex; align-items: center; gap: 5px; }
         .oit-legend i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
-        .oit-scroll { overflow-x: auto; --oit-k: 52px; --oit-w: minmax(62px, 1fr); --oit-h: 50px; }
-        .oit-grid { display: grid; gap: 2px; font-variant-numeric: tabular-nums; font-size: 10px; min-width: max-content; }
-        .oit-k { position: sticky; left: 0; background: var(--surface); z-index: 1; align-self: center; font-size: 11px; }
-        .oit-h { text-align: center; }
-        .oit-b { text-align: center; font-weight: 700; border-radius: 4px; padding: 2px 0; background: var(--surface-2); color: var(--text-2); }
+        .oit-scroll { overflow: auto; max-height: 470px; --oit-k: 58px; --oit-s: 52px; --oit-w: 76px; --oit-n: 76px; }
+        .oit-grid { display: grid; gap: 3px; font-variant-numeric: tabular-nums; font-size: 10px; width: max-content; }
+        .oit-k { position: sticky; left: 0; background: var(--surface); z-index: 2; font-size: 11px; display: flex; flex-direction: column; justify-content: center; gap: 2px; line-height: 13px; }
+        .oit-top { position: sticky; top: 0; z-index: 3; background: var(--surface); display: flex; flex-direction: column; gap: 2px; text-align: center; line-height: 15px; padding: 2px 0 4px; }
+        .oit-top.oit-k { z-index: 5; text-align: left; }
+        .oit-fix { background: var(--surface-2); box-shadow: 0 0 0 1px var(--border); border-radius: 6px; }
+        .oit-start { position: sticky; left: calc(var(--oit-k) + 3px); z-index: 2; }
+        .oit-now { position: sticky; right: 0; z-index: 2; }
+        .oit-top.oit-start, .oit-top.oit-now { z-index: 4; }
+        .oit-b { font-weight: 700; border-radius: 4px; padding: 1px 0; background: var(--surface-2); color: var(--text-2); }
         .oit-b.bull { background: #34D399; color: #0A0C10; } .oit-b.bear { background: #F87171; color: #0A0C10; }
-        .oit-c { position: relative; display: flex; height: var(--oit-h); border-radius: 4px; border: 1px solid var(--border); box-sizing: border-box; overflow: hidden; }
+        .oit-c { position: relative; border-radius: 5px; border: 1px solid var(--border); padding: 4px; display: flex; flex-direction: column; justify-content: center; gap: 2px; line-height: 13px; white-space: nowrap; }
         .oit-c.atm { border: 1.5px solid var(--text); }
-        .oit-c > em { position: absolute; left: 2px; right: 2px; top: 50%; height: 1px; background: var(--border-strong, #3A4150); }
-        .oit-half { position: relative; flex: 1; }
-        .oit-half i { position: absolute; left: 50%; transform: translateX(-50%); width: 7px; border-radius: 1px; }
-        .oit-half b, .oit-half small { position: absolute; left: 0; right: 0; text-align: center; font-size: 9px; line-height: 11px; }
-        .oit-half small { color: var(--text-2); }
+        .oit-c.oit-fix { border: none; }
+        .oit-c.oit-start, .oit-c.oit-now { position: sticky; }
+        .oit-k { box-shadow: 3px 0 0 var(--surface); }
+        .oit-start { box-shadow: 0 0 0 1px var(--border), 4px 0 0 1px var(--surface); }
+        .oit-now { box-shadow: 0 0 0 1px var(--border), -4px 0 0 1px var(--surface); }
+        .oit-l { display: flex; justify-content: space-between; gap: 3px; }
+        .oit-l > span:first-child { font-weight: 600; }
+        .oit-l small { font-size: 8px; font-weight: 700; margin-left: 2px; }
+        .oit-spot { position: absolute; left: -3px; right: -3px; top: -3px; border-top: 2px dashed ${SPOT_C}; pointer-events: none; }
+        .oit-legend-spot { color: ${SPOT_C}; font-size: 9px; line-height: 11px; }
         .oit-terms { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
         .oit-terms div { display: flex; flex-direction: column; gap: 2px; background: var(--surface-2); border-radius: 10px; padding: 10px; }
         @media (max-width: 640px) {
-          .oit-scroll { --oit-k: 40px; --oit-w: 34px; --oit-h: 34px; }
-          .oit-half b, .oit-half small { display: none; }
-          .oit-half i { width: 5px; }
+          .oit-scroll { max-height: 440px; --oit-k: 46px; --oit-s: 46px; --oit-w: 70px; --oit-n: 70px; }
         }
       `}</style>
     </section>
   );
 }
 
+type Ends = { start: number | null; now: number | null };
+
 function Row({
   g,
   atmAt,
-  scale,
+  niftyAt,
+  spot,
+  step,
   n,
 }: {
-  g: { strike: number; ce: Block[] | null; pe: Block[] | null };
+  g: { strike: number; ce: Block[] | null; pe: Block[] | null; ceEnds: Ends; peEnds: Ends };
   atmAt: (number | null)[];
-  scale: number;
+  niftyAt: (number | null)[];
+  spot: number;
+  step: number;
   n: number;
 }) {
+  // The dotted spot line sits on top of the strike just below spot.
+  const under = (v: number | null) => v != null && g.strike < v && v <= g.strike + step;
   return (
     <>
-      <span className="oit-k" style={{ fontWeight: 500 }}>
-        {g.strike}
-      </span>
+      <div className="oit-k" style={{ position: "sticky" }}>
+        {under(spot) && (
+          <>
+            <i className="oit-spot" />
+            <span className="oit-legend-spot">Spot {lvl(spot)}</span>
+          </>
+        )}
+        <b style={{ color: "var(--text)" }}>{g.strike}</b>
+        <span style={{ color: CE_C }}>CE</span>
+        <span style={{ color: PE_C }}>PE</span>
+      </div>
+      <div className="oit-c oit-fix oit-start">
+        <div className="oit-l" style={{ justifyContent: "flex-end" }}>
+          <span style={{ color: CE_C }}>{oiL(g.ceEnds.start)}</span>
+        </div>
+        <div className="oit-l" style={{ justifyContent: "flex-end" }}>
+          <span style={{ color: PE_C }}>{oiL(g.peEnds.start)}</span>
+        </div>
+      </div>
       {Array.from({ length: n }, (_, i) => {
         const c = g.ce?.[i];
         const p = g.pe?.[i];
@@ -325,27 +383,40 @@ function Row({
             style={{ background: read ? READ_BG[read] : "transparent" }}
             title={`${g.strike} ${read ?? ""}\nCE ${c ? `${lakhs(c.oiChange)} L ${c.tag ? KIND_NAME[c.tag] : ""}` : "—"}\nPE ${p ? `${lakhs(p.oiChange)} L ${p.tag ? KIND_NAME[p.tag] : ""}` : "—"}`}
           >
-            <em />
-            <Half b={c} color={CE_C} tagColor="#FDBA74" scale={scale} />
-            <Half b={p} color={PE_C} tagColor="#93C5FD" scale={scale} />
+            {under(niftyAt[i]) && <i className="oit-spot" />}
+            <Line b={c} color={CE_C} tagColor="#FDBA74" />
+            <Line b={p} color={PE_C} tagColor="#93C5FD" />
           </div>
         );
       })}
+      <div className="oit-c oit-fix oit-now">
+        {under(spot) && <i className="oit-spot" />}
+        <Net e={g.ceEnds} color={CE_C} />
+        <Net e={g.peEnds} color={PE_C} />
+      </div>
     </>
   );
 }
 
-function Half({ b, color, tagColor, scale }: { b: Block | undefined; color: string; tagColor: string; scale: number }) {
-  if (!b) return <div className="oit-half" />;
-  const h = Math.max(2, Math.min(50, (Math.abs(b.oiChange) / scale) * 50));
-  const up = b.oiChange >= 0;
+function Line({ b, color, tagColor }: { b: Block | undefined; color: string; tagColor: string }) {
   return (
-    <div className="oit-half">
-      <i style={{ background: color, height: `calc(${h}% - 2px)`, ...(up ? { bottom: "50%" } : { top: "50%" }), opacity: b.tag ? 1 : 0.35 }} />
-      {b.tag && (
-        <b style={{ color: tagColor, ...(up ? { bottom: 2 } : { top: 2 }) }}>{b.tag}</b>
-      )}
-      <small style={up ? { top: 2 } : { bottom: 2 }}>{lakhs(b.oiChange)}</small>
+    <div className="oit-l">
+      <span style={{ color }}>{oiL(b?.oi)}</span>
+      <span>
+        {b ? lakhs(b.oiChange) : ""}
+        {b?.tag && <small style={{ color: tagColor }}>{b.tag}</small>}
+      </span>
+    </div>
+  );
+}
+
+function Net({ e, color }: { e: Ends; color: string }) {
+  const d = e.start != null && e.now != null ? e.now - e.start : null;
+  const tone = d == null ? "" : d >= 1e5 ? "var(--profit)" : d <= -1e5 ? "var(--loss)" : "var(--text-2)";
+  return (
+    <div className="oit-l">
+      <span style={{ color }}>{oiL(e.now)}</span>
+      <span style={{ color: tone, fontWeight: 600 }}>{d == null ? "" : lakhs(d)}</span>
     </div>
   );
 }
