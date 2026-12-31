@@ -1014,7 +1014,7 @@ export default function NiftyChannels({ funds = null }: { funds?: number | null 
             </div>
             <div className={isNifty && !planCtx ? "call-grid" : undefined}>
             {shownView === "today" ? (
-              <PlanPanel
+              cf && !open ? null : <PlanPanel
                 today={sessionDone && today ? { ...today, open: null, blocked: null } : today}
                 nextSession={sessionDone}
                 ltp={ltp}
