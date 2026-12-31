@@ -195,7 +195,9 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
   };
   const bearCall = (L: Level | null = r1) => {
     if (!L) return;
-    const sell = up50(L.price + 1);
+    // Stop = level + the usual buffer; sell the first strike past the stop.
+    const stop = L.price + buf;
+    const sell = up50(stop + 1);
     const buy = sell + SPREAD_WIDTH;
     const cr = v ? credit("CE", L.price, sell, buy, years, v) : null;
     const [b1, b2] = below(L.price);
@@ -203,15 +205,16 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
       title: "BEAR CALL SPREAD",
       tone: "neg",
       legs: `Sell ${sell} CE · Buy ${buy} CE`,
-      lines: [{ label: "Bear call", price: L.price, kind: "entry" }, { label: "SL", price: sell, kind: "stop" }, ...(b1 ? [{ label: "T1", price: b1.price, kind: "target" as const }] : []), ...(b2 ? [{ label: "T2", price: b2.price, kind: "target" as const }] : [])],
-      rows: four(at(L.price), b1 ? at(b1.price) : "—", b2 ? at(b2.price) : "—", lv(sell)),
-      note: `Rise to ${tag(L)}, then a red 15m close below it. Stop on a 15m close above ${lv(sell)}.`,
+      lines: [{ label: "Bear call", price: L.price, kind: "entry" }, { label: "SL", price: stop, kind: "stop" }, ...(b1 ? [{ label: "T1", price: b1.price, kind: "target" as const }] : []), ...(b2 ? [{ label: "T2", price: b2.price, kind: "target" as const }] : [])],
+      rows: four(at(L.price), b1 ? at(b1.price) : "—", b2 ? at(b2.price) : "—", lv(stop)),
+      note: `Rise to ${tag(L)}, then a red 15m close below it. Stop on a 15m close above ${lv(stop)}.`,
       extra: sellExtra(cr),
     });
   };
   const bullPut = (L: Level | null = s1) => {
     if (!L) return;
-    const sell = dn50(L.price - 1);
+    const stop = L.price - buf;
+    const sell = dn50(stop - 1);
     const buy = sell - SPREAD_WIDTH;
     const cr = v ? credit("PE", L.price, sell, buy, years, v) : null;
     const [a1, a2] = above(L.price);
@@ -219,9 +222,9 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
       title: "BULL PUT SPREAD",
       tone: "pos",
       legs: `Sell ${sell} PE · Buy ${buy} PE`,
-      lines: [{ label: "Bull put", price: L.price, kind: "entry" }, { label: "SL", price: sell, kind: "stop" }, ...(a1 ? [{ label: "T1", price: a1.price, kind: "target" as const }] : []), ...(a2 ? [{ label: "T2", price: a2.price, kind: "target" as const }] : [])],
-      rows: four(at(L.price), a1 ? at(a1.price) : "—", a2 ? at(a2.price) : "—", lv(sell)),
-      note: `Dip to ${tag(L)}, then a green 15m close above it. Stop on a 15m close below ${lv(sell)}.`,
+      lines: [{ label: "Bull put", price: L.price, kind: "entry" }, { label: "SL", price: stop, kind: "stop" }, ...(a1 ? [{ label: "T1", price: a1.price, kind: "target" as const }] : []), ...(a2 ? [{ label: "T2", price: a2.price, kind: "target" as const }] : [])],
+      rows: four(at(L.price), a1 ? at(a1.price) : "—", a2 ? at(a2.price) : "—", lv(stop)),
+      note: `Dip to ${tag(L)}, then a green 15m close above it. Stop on a 15m close below ${lv(stop)}.`,
       extra: sellExtra(cr),
     });
   };
