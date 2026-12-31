@@ -39,6 +39,9 @@ export interface PlanCtx {
   candle15: number;
   /** Average daily range (points). */
   adr: number;
+  /** Funds (₹) for sizing (Kite funds when logged in, else your capital setting) and your lot cap. */
+  funds?: number;
+  maxLots?: number;
   /** Credit spread: the level (its number) to sell at; default the level nearest spot. */
   at?: number | null;
 }
@@ -51,6 +54,8 @@ export interface Trade {
   legs: string;
   /** Always Entry, Target 1, Target 2, Stop loss (Nifty levels). */
   rows: [string, string, ("pos" | "neg")?][];
+  /** Lots and quantity to trade, and why. */
+  size: { lots: number; text: string; why?: string };
   /** When the entry counts, one short line. */
   note: string;
   /** Lots, booking and credit for option-selling plans. */
@@ -127,9 +132,29 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
     ["Target 2", t2, "pos"],
     ["Stop loss", stop, "neg"],
   ];
-  const sellExtra = (cr: number | null) =>
-    `${lotA}–${lotB} lots × ${c.lotSize} · book ${k(SPREAD_BOOK[0])}–${k(SPREAD_BOOK[1])} · max stop ${k(SPREAD_STOP)}` +
-    (cr != null && c.lotSize > 0 ? ` · credit ≈ ${cr.toFixed(0)} pts (${rs(cr * c.lotSize * lotB)} at ${lotB} lots)` : "");
+  const funds = c.funds ?? 0;
+  const cap = c.maxLots ?? Infinity;
+  const qty = (n: number) => `${n} × ${c.lotSize} = ${(n * c.lotSize).toLocaleString("en-IN")} qty`;
+  /** Single-option trades: 1% of funds ÷ (stop in points × lot size × delta), capped by your max lots. */
+  const riskSize = (right: "CE" | "PE", at: number, strike: number, stopPts: number): Trade["size"] => {
+    const delta = v ? Math.abs(optionPrice(right, at, strike, years, v).delta) : 0.5;
+    const perLot = stopPts * c.lotSize * delta;
+    const risk = funds * 0.01;
+    const n = perLot > 0 ? Math.min(cap, Math.floor(risk / perLot)) : 0;
+    return n > 0
+      ? { lots: n, text: qty(n), why: `risk ≈ ${rs(n * perLot)}, 1% of ${rs(funds)}` }
+      : { lots: 0, text: `0 lots: one lot risks ≈ ${rs(perLot)}, above 1% of funds (${rs(risk)})` };
+  };
+  /** Spreads: your 8–10 lot rule, capped by margin (≈ 200 pts × lot size per lot). */
+  const spreadSize = (): Trade["size"] => {
+    const fit = c.lotSize > 0 ? Math.floor(funds / (SPREAD_WIDTH * c.lotSize)) : 0;
+    if (fit >= lotB) return { lots: lotB, text: `${lotA}–${lotB} × ${c.lotSize} = ${(lotA * c.lotSize).toLocaleString("en-IN")}–${(lotB * c.lotSize).toLocaleString("en-IN")} qty`, why: "your 8–10 lot rule" };
+    if (fit >= 1) return { lots: Math.min(fit, lotA), text: qty(Math.min(fit, lotA)), why: `margin caps it below ${lotA} (≈ ${rs(SPREAD_WIDTH * c.lotSize)} a lot, funds ${rs(funds)})` };
+    return { lots: 0, text: `not enough margin: one lot needs ≈ ${rs(SPREAD_WIDTH * c.lotSize)}` };
+  };
+  const sellExtra = (cr: number | null, lots: number) =>
+    `Book ${k(SPREAD_BOOK[0])}–${k(SPREAD_BOOK[1])} · max stop ${k(SPREAD_STOP)}` +
+    (cr != null && c.lotSize > 0 && lots > 0 ? ` · credit ≈ ${cr.toFixed(0)} pts (${rs(cr * c.lotSize * lots)} at ${lots} lots)` : cr != null ? ` · credit ≈ ${cr.toFixed(0)} pts` : "");
 
   const buyCe = () => {
     if (!s1) return;
@@ -139,6 +164,7 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
     const t2 = Math.max(t1, Math.min(r2?.price ?? t1, entry + half));
     out.trades.push({
       title: "BUY CE",
+      size: riskSize("CE", entry, up50(entry), entry - stop),
       tone: "pos",
       legs: `Buy NIFTY ${up50(entry)} CE`,
       lines: [{ label: "Buy CE", price: entry, kind: "entry" }, { label: "SL", price: stop, kind: "stop" }, { label: "T1", price: t1, kind: "target" }, { label: "T2", price: t2, kind: "target" }],
@@ -154,6 +180,7 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
     const t2 = Math.min(t1, Math.max(s2?.price ?? t1, entry - half));
     out.trades.push({
       title: "BUY PE",
+      size: riskSize("PE", entry, dn50(entry), stop - entry),
       tone: "neg",
       legs: `Buy NIFTY ${dn50(entry)} PE`,
       lines: [{ label: "Buy PE", price: entry, kind: "entry" }, { label: "SL", price: stop, kind: "stop" }, { label: "T1", price: t1, kind: "target" }, { label: "T2", price: t2, kind: "target" }],
@@ -170,6 +197,7 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
     const t2 = Math.min(t1, Math.max(b2?.price ?? t1, r1.price - half));
     out.trades.push({
       title: "SELL CE",
+      size: riskSize("CE", r1.price, strike, stop - r1.price),
       tone: "neg",
       legs: `Sell NIFTY ${strike} CE`,
       lines: [{ label: `Sell ${strike} CE`, price: r1.price, kind: "entry" }, { label: "SL", price: stop, kind: "stop" }, { label: "T1", price: t1, kind: "target" }, { label: "T2", price: t2, kind: "target" }],
@@ -186,6 +214,7 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
     const t2 = Math.max(t1, Math.min(a2?.price ?? t1, s1.price + half));
     out.trades.push({
       title: "SELL PE",
+      size: riskSize("PE", s1.price, strike, s1.price - stop),
       tone: "pos",
       legs: `Sell NIFTY ${strike} PE`,
       lines: [{ label: `Sell ${strike} PE`, price: s1.price, kind: "entry" }, { label: "SL", price: stop, kind: "stop" }, { label: "T1", price: t1, kind: "target" }, { label: "T2", price: t2, kind: "target" }],
@@ -203,12 +232,13 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
     const [b1, b2] = below(L.price);
     out.trades.push({
       title: "BEAR CALL SPREAD",
+      size: spreadSize(),
       tone: "neg",
       legs: `Sell ${sell} CE · Buy ${buy} CE`,
       lines: [{ label: "Bear call", price: L.price, kind: "entry" }, { label: "SL", price: stop, kind: "stop" }, ...(b1 ? [{ label: "T1", price: b1.price, kind: "target" as const }] : []), ...(b2 ? [{ label: "T2", price: b2.price, kind: "target" as const }] : [])],
       rows: four(at(L.price), b1 ? at(b1.price) : "—", b2 ? at(b2.price) : "—", lv(stop)),
       note: `Rise to ${tag(L)}, then a red 15m close below it. Stop on a 15m close above ${lv(stop)}.`,
-      extra: sellExtra(cr),
+      extra: sellExtra(cr, spreadSize().lots),
     });
   };
   const bullPut = (L: Level | null = s1) => {
@@ -220,12 +250,13 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
     const [a1, a2] = above(L.price);
     out.trades.push({
       title: "BULL PUT SPREAD",
+      size: spreadSize(),
       tone: "pos",
       legs: `Sell ${sell} PE · Buy ${buy} PE`,
       lines: [{ label: "Bull put", price: L.price, kind: "entry" }, { label: "SL", price: stop, kind: "stop" }, ...(a1 ? [{ label: "T1", price: a1.price, kind: "target" as const }] : []), ...(a2 ? [{ label: "T2", price: a2.price, kind: "target" as const }] : [])],
       rows: four(at(L.price), a1 ? at(a1.price) : "—", a2 ? at(a2.price) : "—", lv(stop)),
       note: `Dip to ${tag(L)}, then a green 15m close above it. Stop on a 15m close below ${lv(stop)}.`,
-      extra: sellExtra(cr),
+      extra: sellExtra(cr, spreadSize().lots),
     });
   };
 
@@ -262,12 +293,13 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
       const cr = v ? credit("CE", c.spot, ce, ce + SPREAD_WIDTH, years, v) + credit("PE", c.spot, pe, pe - SPREAD_WIDTH, years, v) : null;
       out.trades.push({
         title: "IRON CONDOR",
+      size: spreadSize(),
         tone: "neutral",
         legs: `Sell ${ce} CE · Buy ${ce + SPREAD_WIDTH} CE · Sell ${pe} PE · Buy ${pe - SPREAD_WIDTH} PE`,
         lines: [{ label: "SL above", price: ce, kind: "stop" }, { label: "SL below", price: pe, kind: "stop" }],
         rows: four(`${lv(s1.price)}–${lv(r1.price)}`, k(SPREAD_BOOK[0]), k(SPREAD_BOOK[1]), `${lv(ce)} / ${lv(pe)}`),
         note: `Enter after 09:45 while Nifty is between ${tag(s1)} and ${tag(r1)}. Targets are profit to book. Stop on a 15m close above ${lv(ce)} or below ${lv(pe)}.`,
-        extra: sellExtra(cr),
+        extra: sellExtra(cr, spreadSize().lots),
       });
       break;
     }
@@ -276,6 +308,15 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
       const atm = Math.round(c.spot / STRIKE_STEP) * STRIKE_STEP;
       out.trades.push({
         title: "BUY STRADDLE",
+        size: (() => {
+          const cost = v ? (optionPrice("CE", c.spot, atm, years, v).price + optionPrice("PE", c.spot, atm, years, v).price) * c.lotSize : 0;
+          const n = cost > 0 ? Math.min(cap, Math.floor((funds * 0.01) / (cost * 0.3))) : 0;
+          return cost > 0
+            ? n > 0
+              ? { lots: n, text: qty(n), why: `costs ≈ ${rs(n * cost)}; the 12:30 exit risks ≈ 30% of it` }
+              : { lots: 0, text: `0 lots: one lot costs ≈ ${rs(cost)}; 30% of it is above 1% of funds` }
+            : { lots: 0, text: "needs India VIX to price" };
+        })(),
         tone: "neutral",
         legs: `Buy ${atm} CE · Buy ${atm} PE`,
         lines: [{ label: "Straddle", price: atm, kind: "entry" }, { label: "T1", price: r1.price, kind: "target" }, { label: "T1", price: s1.price, kind: "target" }],

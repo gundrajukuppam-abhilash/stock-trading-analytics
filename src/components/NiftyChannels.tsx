@@ -826,7 +826,7 @@ export default function NiftyChannels({ funds = null }: { funds?: number | null 
       prevWord: forTomorrow ? "Today's" : "Yesterday's",
     });
     const leanL = (forTomorrow ? tomorrowCtx.lean?.lean : ctx.lean?.lean) ?? "flat";
-    planCtx = { spot: spotL, lean: leanL, levels: keyLevels, day: forTomorrow ? (tomorrow?.day ?? nextSession(last.day)) : last.day, time: forTomorrow ? "09:15" : last.time, vol, lotSize: sized.lotSize, candle15, adr, at: spreadAt };
+    planCtx = { spot: spotL, lean: leanL, levels: keyLevels, day: forTomorrow ? (tomorrow?.day ?? nextSession(last.day)) : last.day, time: forTomorrow ? "09:15" : last.time, vol, lotSize: sized.lotSize, candle15, adr, at: spreadAt, funds: funds ?? trader.capital, maxLots: trader.maxLots };
     const m = feed.movers;
     readRow = [
       { label: "Price action", value: priceAction(bars.filter((b) => days.indexOf(b.day) >= days.length - 3)) },

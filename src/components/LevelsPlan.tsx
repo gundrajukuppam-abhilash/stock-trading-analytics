@@ -210,6 +210,13 @@ export function LevelsPlan({
               <span className={`lvl ${tone ?? ""}`}>{v}</span>
             </div>
           ))}
+          <div className="lv-plan-row">
+            <span className="muted">Lots</span>
+            <span>
+              <span className={t.size.lots > 0 ? "lvl" : "warn small"}>{t.size.text}</span>
+              {t.size.why && <span className="muted small"> · {t.size.why}</span>}
+            </span>
+          </div>
           <div className="muted small">{t.note}</div>
           {t.extra && <div className="muted small">{t.extra}</div>}
         </div>
