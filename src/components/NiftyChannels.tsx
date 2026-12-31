@@ -44,7 +44,7 @@ import { type PanelCtx, PlanPanel, ScenarioPanel, SpreadPanel, useTraderSettings
 import { spreadFor } from "@/lib/nifty-spread";
 import { buildLevels, circled, type Level as KeyLevel, priceAction } from "@/lib/levels";
 import { LevelsPlan, type ReadItem, useStrategy } from "./LevelsPlan";
-import { planFor, type PlanCtx, spreadLevel } from "@/lib/strategy-plans";
+import { planFor, type PlanCtx, spreadLevel, STRATEGIES } from "@/lib/strategy-plans";
 import CandleChart, { type ChannelDraw } from "./CandleChart";
 import Info from "./Info";
 import { blocks as cfBlocks, confirmations, FAMILY, type Level, levelTriggers, mergeLevels, nextLevel, trimTargets, verdict, type Verdict, type Check as CfCheck, type Family } from "@/lib/confirm";
@@ -143,7 +143,33 @@ function loadJson<T>(key: string, fallback: T): T {
 
 const TAP_HINT = ["Tap the first point of one line", "Tap a second point on the same line", "Tap the opposite line to set the width"];
 
-export default function NiftyChannels({ funds = null }: { funds?: number | null }) {
+/** What the Home page shows from this screen: the call card, the nearest key levels and today's 1σ range. */
+export interface HomeSummary {
+  view: "today" | "tomorrow";
+  call: { state: string; text: string; title: string; detail: string; checks: { label: string; ok: boolean | null }[] } | null;
+  plan: { title: string; legs: string; note: string; rows: [string, string, ("pos" | "neg")?][]; strategy: string } | null;
+  levels: { n: number; price: number; kind: "Resistance" | "Support"; why: string; strength: number }[];
+  spot: number;
+  sigma: { low: number; high: number } | null;
+  dayRange: { low: number; high: number } | null;
+}
+
+/**
+ * `headless`: compute the Nifty 15-minute call and levels without drawing anything, and hand them to `onSummary`
+ * (the Home page uses this so its call is the same one Trade setups shows).
+ */
+export default function NiftyChannels({ funds = null, headless = false, onSummary }: { funds?: number | null; headless?: boolean; onSummary?: (s: HomeSummary) => void }) {
+  const summaryRef = useRef<HomeSummary | null>(null);
+  const sentRef = useRef("");
+  useEffect(() => {
+    const s = summaryRef.current;
+    if (!s || !onSummary) return;
+    const key = JSON.stringify(s);
+    if (key !== sentRef.current) {
+      sentRef.current = key;
+      onSummary(s);
+    }
+  });
   const [daily, setDaily] = useState<DailyBar[] | null>(null);
   const [sigmaOn, setSigmaOn] = useState<Record<PeriodKind, boolean>>({ day: true, week: false, month: false });
   const [manual, setManual] = useManualTicks();
@@ -201,6 +227,7 @@ export default function NiftyChannels({ funds = null }: { funds?: number | null 
 
   const phone = () => window.matchMedia("(max-width: 600px)").matches;
   useEffect(() => {
+    if (headless) return;
     const saved = loadJson(PICK_STORE, { symbol: NIFTY.code, tf: "15m" as FrameId });
     const ok = symbolOf(saved.symbol) && FRAME_IDS.includes(saved.tf) ? saved : { symbol: NIFTY.code, tf: "15m" as FrameId };
     setPickSym(ok);
@@ -470,6 +497,7 @@ export default function NiftyChannels({ funds = null }: { funds?: number | null 
   const sessionDay = raw && raw.length ? raw[raw.length - 1].day : null;
   const sigma = useMemo(() => (daily ? sigmaLevels(daily, sessionDay) : null), [daily, sessionDay]);
   const sigmaNext = useMemo(() => (daily && sessionDay ? sigmaLevels(daily, nextSession(sessionDay)) : null), [daily, sessionDay]);
+  if (headless && (!raw || !bars || !auto)) return null;
   if (error && !raw) {
     return (
       <div className="card">
@@ -869,6 +897,27 @@ export default function NiftyChannels({ funds = null }: { funds?: number | null 
     if (nextV && !alerts.on) alerts.toggle();
   };
   const riskPerLot = cand?.plan && sized.lotSize > 0 ? Math.abs(cand.entry - cand.stop) * cand.plan.delta * sized.lotSize : null;
+
+  if (headless) {
+    const cfShown = shownView === "tomorrow" ? cfTomorrow : cfToday;
+    const plan = planCtx ? planFor(strategy, planCtx) : null;
+    const pt = plan?.trades.find((t) => !t.title.startsWith("OTHER SIDE")) ?? null;
+    const near = [...keyLevels].sort((a, b) => Math.abs(a.price - ltp) - Math.abs(b.price - ltp)).slice(0, 3).sort((a, b) => b.price - a.price);
+    const todayLo = todayBars.length ? Math.min(...todayBars.map((b) => b.low)) : null;
+    const todayHi = todayBars.length ? Math.max(...todayBars.map((b) => b.high)) : null;
+    summaryRef.current = {
+      view: shownView,
+      call: cfShown
+        ? { state: cfShown.v.state, text: cfShown.v.text, title: cfShown.trigger.title, detail: cfShown.trigger.detail, checks: cfShown.conf.map((c) => ({ label: c.label, ok: c.ok })) }
+        : null,
+      plan: pt ? { title: pt.title, legs: pt.legs, note: pt.note, rows: pt.rows, strategy: STRATEGIES.find((x) => x.id === strategy)?.label ?? "" } : null,
+      levels: near.map((l) => ({ n: l.n, price: l.price, kind: l.kind, why: l.sources.map((x) => x.src).join(" · "), strength: l.strength })),
+      spot: ltp,
+      sigma: sigma?.day ? { low: sigma.day.ref * (1 - sigma.day.sd), high: sigma.day.ref * (1 + sigma.day.sd) } : null,
+      dayRange: todayLo != null && todayHi != null ? { low: todayLo, high: todayHi } : null,
+    };
+    return null;
+  }
 
   const isOpen = marketOpen();
   const asOf = updated ? new Date(updated + 19800 * 1000).toISOString().slice(11, 19) : null;

@@ -1,34 +1,18 @@
 import type { Metadata } from "next";
-import Link from "next/link";
-import NiftyTab from "@/components/NiftyTab";
+import Dashboard from "@/components/Dashboard";
+import { getSession } from "@/lib/session";
 
 export const metadata: Metadata = {
   title: "Nifty 50 analysis — moves and channels | TradeLens",
   description: "How much Nifty moves (standard deviation) and price channels with CE / PE calls for Nifty and its stocks.",
 };
 
-export default function NiftyPage() {
-  return (
-    <>
-      <header className="topbar">
-        <div className="container">
-          <Link className="brand" href="/">
-            TradeLens
-          </Link>
-          <span className="badge hide-sm">No login needed</span>
-          <span className="spacer" />
-          <a className="btn btn-sm btn-primary" href="/api/auth/login">
-            Login with Zerodha
-          </a>
-        </div>
-      </header>
-      <main className="container page">
-        <h1 style={{ fontSize: 24, marginBottom: 4 }}>Nifty 50 analysis</h1>
-        <p className="muted" style={{ marginTop: 0, marginBottom: 20 }}>
-          How much Nifty moves in a day, week or month, and price channels with CE / PE calls for Nifty and its 50 stocks.
-        </p>
-        <NiftyTab />
-      </main>
-    </>
+/** Nifty analysis inside the same app shell as every other screen; works with or without a Zerodha login. */
+export default async function NiftyPage() {
+  const session = await getSession().catch(() => null);
+  return session ? (
+    <Dashboard mode="live" userId={session.userId} userName={session.userName} initialTab="nifty" />
+  ) : (
+    <Dashboard mode="guest" initialTab="nifty" />
   );
 }
