@@ -7,6 +7,7 @@ import type { MoversData } from "@/lib/movers";
 import type { NewsItem } from "@/lib/news";
 import { px } from "@/lib/nifty-channels";
 import NiftyChannels, { type HomeSummary } from "./NiftyChannels";
+import { PhoneAlerts } from "./alerts";
 
 export type Mode = "live" | "demo" | "guest";
 
@@ -201,6 +202,7 @@ export default function HomeTab({
               </button>
             </>
           )}
+          {mode === "live" && <PhoneAlerts />}
         </section>
       </div>
 

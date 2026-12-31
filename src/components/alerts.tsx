@@ -91,3 +91,109 @@ export function AlertButton({ on, toggle, available, denied }: { on: boolean; to
     </button>
   );
 }
+
+/** Base64url public key → bytes, as pushManager.subscribe wants. */
+function keyBytes(b64: string): Uint8Array<ArrayBuffer> {
+  const s = atob((b64 + "=".repeat((4 - (b64.length % 4)) % 4)).replace(/-/g, "+").replace(/_/g, "/"));
+  const out = new Uint8Array(new ArrayBuffer(s.length));
+  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+  return out;
+}
+
+const pushSupported = () => typeof window !== "undefined" && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+/** iPhone and iPad only allow push from the Home Screen app. */
+const needsHomeScreen = () =>
+  typeof window !== "undefined" && /iPhone|iPad|iPod/.test(navigator.userAgent) && !window.matchMedia("(display-mode: standalone)").matches;
+
+const traderSettings = () => {
+  try {
+    return JSON.parse(localStorage.getItem("tl_trader_settings") ?? "{}");
+  } catch {
+    return {};
+  }
+};
+
+async function saveSub(sub: PushSubscription) {
+  const res = await fetch("/api/push", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ subscription: sub.toJSON(), settings: traderSettings() }) });
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? "Could not turn on phone alerts.");
+}
+
+/**
+ * Phone alerts that arrive while the app is closed: Nifty 15-min calls (trigger, T1, exit), checked on the
+ * server every few minutes in market hours. Needs a Zerodha login to sign up; on iPhone, the Home Screen app.
+ */
+export function PhoneAlerts() {
+  const [state, setState] = useState<"loading" | "off" | "on" | "busy" | "unsupported" | "homescreen" | "unready">("loading");
+  const [msg, setMsg] = useState<string | null>(null);
+  useEffect(() => {
+    (async () => {
+      if (needsHomeScreen()) return setState("homescreen");
+      if (!pushSupported()) return setState("unsupported");
+      const info = await fetch("/api/push").then((r) => r.json()).catch(() => null);
+      if (!info?.ready) return setState("unready");
+      const reg = await register();
+      const sub = reg ? await reg.pushManager.getSubscription() : null;
+      setState(sub && Notification.permission === "granted" ? "on" : "off");
+      // Keeps the server copy (and your lot settings) up to date.
+      if (sub && Notification.permission === "granted") saveSub(sub).catch(() => undefined);
+    })();
+  }, []);
+
+  const turnOn = async () => {
+    setState("busy");
+    setMsg(null);
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm !== "granted") throw new Error("Notifications are blocked. Allow them in Settings.");
+      const reg = await register();
+      if (!reg) throw new Error("This browser can't receive alerts.");
+      await navigator.serviceWorker.ready;
+      const { key } = await fetch("/api/push").then((r) => r.json());
+      const sub = (await reg.pushManager.getSubscription()) ?? (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) }));
+      await saveSub(sub);
+      localStorage.setItem(STORE, "on");
+      setState("on");
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : "Could not turn on phone alerts.");
+      setState("off");
+    }
+  };
+  const turnOff = async () => {
+    setState("busy");
+    const reg = await register();
+    const sub = reg ? await reg.pushManager.getSubscription() : null;
+    if (sub) {
+      await fetch("/api/push", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: sub.endpoint }) }).catch(() => undefined);
+      await sub.unsubscribe().catch(() => undefined);
+    }
+    setState("off");
+  };
+  const test = async () => {
+    const reg = await register();
+    const sub = reg ? await reg.pushManager.getSubscription() : null;
+    if (!sub) return setState("off");
+    const res = await fetch("/api/push/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: sub.endpoint }) });
+    setMsg(res.ok ? "Test sent." : ((await res.json().catch(() => null))?.error ?? "Test failed."));
+  };
+
+  if (state === "loading" || state === "unsupported" || state === "unready") return null;
+  return (
+    <div className="phone-alerts small">
+      {state === "homescreen" ? (
+        <span className="muted">📱 For phone alerts: Share → Add to Home Screen, then open it from there.</span>
+      ) : (
+        <>
+          <button className={`btn btn-sm${state === "on" ? " btn-primary" : ""}`} onClick={state === "on" ? turnOff : turnOn} disabled={state === "busy"}>
+            {state === "on" ? "📱 Phone alerts on" : "📱 Phone alerts off"}
+          </button>
+          {state === "on" && (
+            <button className="btn btn-sm" onClick={test}>
+              Test
+            </button>
+          )}
+          {msg && <span className="muted">{msg}</span>}
+        </>
+      )}
+    </div>
+  );
+}

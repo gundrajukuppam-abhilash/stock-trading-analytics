@@ -1,0 +1,24 @@
+# Checks for new Nifty calls every 5 minutes in market hours (09:15–15:50 IST, Mon–Fri) and pushes them to
+# signed-up phones. GitHub may start a run a few minutes late. The site checks the workflow's GitHub OIDC
+# token, so no secret is stored here.
+name: Phone alerts
+on:
+  schedule:
+    - cron: "*/5 4-9 * * 1-5"
+    - cron: "45,50,55 3 * * 1-5"
+    - cron: "0,5,10,15,20 10 * * 1-5"
+  workflow_dispatch:
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Run the alert check
+        run: |
+          TOKEN=$(curl -sS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=tradelens-phone-alerts" | jq -r .value)
+          curl -sS --fail-with-body --max-time 90 -H "Authorization: Bearer $TOKEN" \
+            https://stock-trading-analytics-alpha.vercel.app/api/push/check
