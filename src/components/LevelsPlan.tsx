@@ -6,6 +6,7 @@
  */
 import { useEffect, useState } from "react";
 import { circled, type Level, SOURCES } from "@/lib/levels";
+import type { LiveView } from "@/lib/plan-live";
 import { DEFAULT_STRATEGY, planFor, type PlanCtx, spreadLevel, STRATEGIES, type StrategyId } from "@/lib/strategy-plans";
 
 const STORE = "tl_strategy";
@@ -78,6 +79,7 @@ export function LevelsPlan({
   onToggleChart,
   gap,
   onAt,
+  live,
 }: {
   title: string;
   read: ReadItem[];
@@ -92,8 +94,11 @@ export function LevelsPlan({
   gap?: { options: { kind: string; label: string; sub: string }[]; pick: string; onPick: (k: string) => void };
   /** Credit spread: pick the level to sell at. */
   onAt: (n: number) => void;
+  /** Today, live: the trades to show (fixed once triggered) and their status. */
+  live?: LiveView | null;
 }) {
   const plan = planFor(strategy, ctx);
+  const trades = live?.trades ?? plan.trades;
   const [tab, setTab] = useState<"levels" | "plan">("plan");
   const atLevel = strategy === "spread" ? spreadLevel(ctx) : null;
   // Spot goes between the last resistance and the first support.
@@ -198,7 +203,9 @@ export function LevelsPlan({
       )}
       <div className="muted small">{onChart ? "Lines on the chart · tap the strategy again to hide" : "Tap a strategy to draw its lines on the chart"}</div>
       {plan.none && <div className="muted small">No plan: {plan.none}.</div>}
-      {plan.trades.map((t) => (
+      {live?.status && <div className={`lv-live small ${live.tone ?? ""}`}>{live.status}</div>}
+      {live?.rec.prev && <div className="muted small">{live.rec.prev}</div>}
+      {trades.map((t) => (
         <div key={t.title} className="lv-plan">
           <div className="lv-plan-head">
             <b style={{ color: t.tone === "pos" ? "var(--profit)" : t.tone === "neg" ? "var(--loss)" : undefined }}>{t.title}</b>
