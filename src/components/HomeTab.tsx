@@ -172,6 +172,8 @@ export default function HomeTab({
                 <div className="home-call-title">{plan ? `${plan.title}${plan.legs ? ` · ${plan.legs}` : ""}` : (call?.title ?? "No call right now")}</div>
                 <div className="small muted">{plan?.note || (call ? `${call.title} · ${call.text}` : "No setup near the price yet.")}</div>
               </div>
+              {plan?.status && <div className={`lv-live small ${plan.tone ?? ""}`}>{plan.status}</div>}
+              {plan?.prev && <div className="small muted">{plan.prev}</div>}
               {plan && (
                 <div className="home-plan">
                   {plan.rows.map(([k, v, tone]) => (

@@ -44,6 +44,7 @@ import { type PanelCtx, PlanPanel, ScenarioPanel, SpreadPanel, useTraderSettings
 import { spreadFor } from "@/lib/nifty-spread";
 import { buildLevels, circled, type Level as KeyLevel, priceAction } from "@/lib/levels";
 import { LevelsPlan, type ReadItem, useStrategy } from "./LevelsPlan";
+import { type LiveRec, type LiveView, stepLive } from "@/lib/plan-live";
 import { planFor, type PlanCtx, spreadLevel, STRATEGIES } from "@/lib/strategy-plans";
 import CandleChart, { type ChannelDraw } from "./CandleChart";
 import Info from "./Info";
@@ -110,6 +111,7 @@ export interface Item {
 const STORE = "tl_nifty_channels";
 const CF_ARM = "tl_confirm_alert";
 const OLD_STORE = "tl_nifty_channel";
+const LIVE_STORE = "tl_live_plan";
 /** While the market is open: candles every 15 seconds, the live price every 2 seconds. */
 const REFRESH_MS = 15 * 1000;
 const STREAM_MS = 2 * 1000;
@@ -147,7 +149,17 @@ const TAP_HINT = ["Tap the first point of one line", "Tap a second point on the 
 export interface HomeSummary {
   view: "today" | "tomorrow";
   call: { state: string; text: string; title: string; detail: string; checks: { label: string; ok: boolean | null }[] } | null;
-  plan: { title: string; legs: string; note: string; rows: [string, string, ("pos" | "neg")?][]; strategy: string } | null;
+  plan: {
+    title: string;
+    legs: string;
+    note: string;
+    rows: [string, string, ("pos" | "neg")?][];
+    strategy: string;
+    /** Live status of today's plan (waiting, triggered, T1, exit), and the last finished one today. */
+    status: string | null;
+    tone: LiveView["tone"];
+    prev: string | null;
+  } | null;
   levels: { n: number; price: number; kind: "Resistance" | "Support"; why: string; strength: number }[];
   spot: number;
   sigma: { low: number; high: number } | null;
@@ -196,7 +208,7 @@ export default function NiftyChannels({ funds = null, headless = false, onSummar
   const [strategy, setStrategy] = useStrategy();
   /** The picked strategy's entry / stop / target lines are drawn only after a tap on it. */
   const [planOnChart, setPlanOnChart] = useState(false);
-  /** Credit spread: the level (number) the user picked to sell at; null = nearest to spot. */
+  /** Credit spread: the price of the level the user picked to sell at (levels renumber as price moves); null = nearest to spot. */
   const [spreadAt, setSpreadAt] = useState<number | null>(null);
   const [lotSizes, setLotSizes] = useState<Record<string, number>>({});
   const [raw, setRaw] = useState<Bar15[] | null>(null);
@@ -213,6 +225,22 @@ export default function NiftyChannels({ funds = null, headless = false, onSummar
   useEffect(() => {
     const r = readyRef.current;
     if (r && (r.armed || checklistArmed())) alerts.notify(r.tag, r.title, r.body);
+  });
+  // Today's plan tracked live (waiting → triggered → T1 → exit); kept per day so a reload carries on.
+  const liveRef = useRef<LiveRec | null>(null);
+  const liveOut = useRef<LiveView | null>(null);
+  useEffect(() => {
+    liveRef.current = loadJson<LiveRec | null>(LIVE_STORE, null);
+  }, []);
+  useEffect(() => {
+    const o = liveOut.current;
+    if (!o) return;
+    const key = JSON.stringify(o.rec);
+    if (key !== JSON.stringify(liveRef.current)) {
+      liveRef.current = o.rec;
+      localStorage.setItem(LIVE_STORE, key);
+    }
+    if (o.event && alerts.on) alerts.notify(o.event.tag, o.event.title, o.event.body);
   });
   const [now, setNow] = useState(nowSec());
   const [sessions, setSessions] = useState(10);
@@ -381,16 +409,23 @@ export default function NiftyChannels({ funds = null, headless = false, onSummar
     let live = true;
     setHigher(null);
     if (!frameOf(tf).intraday) return;
-    Promise.all(
+    // The 1-hour and today's daily candle keep moving: reload every 5 minutes in market hours so the day lean stays current.
+    const loadHigher = () => Promise.all(
       (["1h", "1d", "1wk"] as FrameId[]).map((htf) =>
         fetch(`/api/market/candles?symbol=${encodeURIComponent(symbol)}&tf=${htf}`)
           .then((r) => (r.ok ? r.json() : null))
           .then((j) => (j?.bars?.length ? { tf: htf, bars: j.bars as Bar15[], frame: frameOf(htf, scaleFor(j.bars)) } : null))
           .catch(() => null),
       ),
-    ).then((list) => live && setHigher(list.filter((x): x is HigherFrame => x !== null)));
+    ).then((list) => {
+      const ok = list.filter((x): x is HigherFrame => x !== null);
+      if (live && ok.length) setHigher(ok);
+    });
+    loadHigher();
+    const id = setInterval(() => marketOpen() && document.visibilityState === "visible" && loadHigher(), 5 * 60 * 1000);
     return () => {
       live = false;
+      clearInterval(id);
     };
   }, [symbol, tf]);
   const leanOf = useMemo(() => {
@@ -854,7 +889,7 @@ export default function NiftyChannels({ funds = null, headless = false, onSummar
       prevWord: forTomorrow ? "Today's" : "Yesterday's",
     });
     const leanL = (forTomorrow ? tomorrowCtx.lean?.lean : ctx.lean?.lean) ?? "flat";
-    planCtx = { spot: spotL, lean: leanL, levels: keyLevels, day: forTomorrow ? (tomorrow?.day ?? nextSession(last.day)) : last.day, time: forTomorrow ? "09:15" : last.time, vol, lotSize: sized.lotSize, candle15, adr, at: spreadAt, funds: funds ?? trader.capital, maxLots: trader.maxLots };
+    planCtx = { spot: spotL, lean: leanL, levels: keyLevels, day: forTomorrow ? (tomorrow?.day ?? nextSession(last.day)) : last.day, time: forTomorrow ? "09:15" : last.time, vol, lotSize: sized.lotSize, candle15, adr, at: spreadAt != null ? ([...keyLevels].filter((l) => Math.abs(l.price - spreadAt) <= 20).sort((a, b) => Math.abs(a.price - spreadAt) - Math.abs(b.price - spreadAt))[0]?.n ?? null) : null, funds: funds ?? trader.capital, maxLots: trader.maxLots };
     const m = feed.movers;
     readRow = [
       { label: "Price action", value: priceAction(bars.filter((b) => days.indexOf(b.day) >= days.length - 3)) },
@@ -864,6 +899,9 @@ export default function NiftyChannels({ funds = null, headless = false, onSummar
       { label: "Volume", value: m?.volRatio != null ? `${m.volRatio.toFixed(1)}× usual` : "—" },
     ];
   }
+  // Today's plan, live: follows the latest levels while waiting; fixed from the trigger until it exits.
+  const live = planCtx && lvView === "today" && !sessionDone ? stepLive(liveRef.current, { day: last.day, strategy, fresh: planFor(strategy, planCtx).trades, today: todayBars, spot: ltp, lastTime: frame.last }) : null;
+  liveOut.current = live;
   const lineFrom = lvView === "tomorrow" ? nextX : n - start + (formingBar ? 1 : 0);
   const KIND_COLOR = { entry: "var(--accent)", stop: "var(--loss)", target: "var(--profit)" } as const;
   // Chart stays clean: only the selected level (the one the plan sells / trades at), and the plan's own lines once tapped.
@@ -871,8 +909,8 @@ export default function NiftyChannels({ funds = null, headless = false, onSummar
   const tagOf = (price: number) => keyLevels.find((k) => Math.abs(k.price - price) <= 1);
   const stratLines =
     planCtx && planOnChart
-      ? planFor(strategy, planCtx)
-          .trades.filter((t) => !t.title.startsWith("OTHER SIDE"))
+      ? (live?.trades ?? planFor(strategy, planCtx).trades)
+          .filter((t) => !t.title.startsWith("OTHER SIDE"))
           .flatMap((t, j) =>
             t.lines.map((l, i) => {
               const k = tagOf(l.price);
@@ -901,7 +939,7 @@ export default function NiftyChannels({ funds = null, headless = false, onSummar
   if (headless) {
     const cfShown = shownView === "tomorrow" ? cfTomorrow : cfToday;
     const plan = planCtx ? planFor(strategy, planCtx) : null;
-    const pt = plan?.trades.find((t) => !t.title.startsWith("OTHER SIDE")) ?? null;
+    const pt = (live?.trades ?? plan?.trades)?.find((t) => !t.title.startsWith("OTHER SIDE")) ?? null;
     const near = [...keyLevels].sort((a, b) => Math.abs(a.price - ltp) - Math.abs(b.price - ltp)).slice(0, 3).sort((a, b) => b.price - a.price);
     const todayLo = todayBars.length ? Math.min(...todayBars.map((b) => b.low)) : null;
     const todayHi = todayBars.length ? Math.max(...todayBars.map((b) => b.high)) : null;
@@ -910,7 +948,9 @@ export default function NiftyChannels({ funds = null, headless = false, onSummar
       call: cfShown
         ? { state: cfShown.v.state, text: cfShown.v.text, title: cfShown.trigger.title, detail: cfShown.trigger.detail, checks: cfShown.conf.map((c) => ({ label: c.label, ok: c.ok })) }
         : null,
-      plan: pt ? { title: pt.title, legs: pt.legs, note: pt.note, rows: pt.rows, strategy: STRATEGIES.find((x) => x.id === strategy)?.label ?? "" } : null,
+      plan: pt
+        ? { title: pt.title, legs: pt.legs, note: pt.note, rows: pt.rows, strategy: STRATEGIES.find((x) => x.id === strategy)?.label ?? "", status: live?.status ?? null, tone: live?.tone ?? null, prev: live?.rec.prev ?? null }
+        : null,
       levels: near.map((l) => ({ n: l.n, price: l.price, kind: l.kind, why: l.sources.map((x) => x.src).join(" · "), strength: l.strength })),
       spot: ltp,
       sigma: sigma?.day ? { low: sigma.day.ref * (1 - sigma.day.sd), high: sigma.day.ref * (1 + sigma.day.sd) } : null,
@@ -1115,11 +1155,12 @@ export default function NiftyChannels({ funds = null, headless = false, onSummar
             read={readRow}
             levels={keyLevels}
             ctx={planCtx}
+            live={live}
             strategy={strategy}
             onStrategy={setStrategy}
             onChart={planOnChart}
             onToggleChart={setPlanOnChart}
-            onAt={setSpreadAt}
+            onAt={(k) => setSpreadAt(keyLevels.find((l) => l.n === k)?.price ?? null)}
             gap={
               shownView === "tomorrow" && stats
                 ? {

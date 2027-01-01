@@ -11,6 +11,7 @@
 import type { Level } from "./levels";
 import { circled } from "./levels";
 import { nextExpiry, optionPrice, STRIKE_STEP, yearsTo } from "./nifty-options";
+import type { Track } from "./plan-live";
 import { SPREAD_BOOK, SPREAD_LOTS, SPREAD_STOP, SPREAD_WIDTH } from "./nifty-spread";
 
 export type StrategyId = "buy" | "sell" | "spread" | "condor" | "straddle";
@@ -62,6 +63,8 @@ export interface Trade {
   extra?: string;
   /** Lines to draw on the chart when the user picks this strategy. */
   lines: { label: string; price: number; kind: "entry" | "stop" | "target" }[];
+  /** Directional plans: the prices the live tracker follows (plan-live.ts). */
+  track?: Track;
 }
 
 export interface Plan {
@@ -170,6 +173,7 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
       lines: [{ label: "Buy CE", price: entry, kind: "entry" }, { label: "SL", price: stop, kind: "stop" }, { label: "T1", price: t1, kind: "target" }, { label: "T2", price: t2, kind: "target" }],
       rows: four(lv(entry), at(t1), at(t2), lv(stop)),
       note: `Dip to ${tag(s1)}, then a green 15m close above ${lv(entry)}. Stop on a 15m close.`,
+      track: { side: "up", level: s1.price, confirm: entry, stop, t1, t2 },
     });
   };
   const buyPe = () => {
@@ -186,6 +190,7 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
       lines: [{ label: "Buy PE", price: entry, kind: "entry" }, { label: "SL", price: stop, kind: "stop" }, { label: "T1", price: t1, kind: "target" }, { label: "T2", price: t2, kind: "target" }],
       rows: four(lv(entry), at(t1), at(t2), lv(stop)),
       note: `Rise to ${tag(r1)}, then a red 15m close below ${lv(entry)}. Stop on a 15m close.`,
+      track: { side: "down", level: r1.price, confirm: entry, stop, t1, t2 },
     });
   };
   const sellCe = () => {
@@ -203,6 +208,7 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
       lines: [{ label: `Sell ${strike} CE`, price: r1.price, kind: "entry" }, { label: "SL", price: stop, kind: "stop" }, { label: "T1", price: t1, kind: "target" }, { label: "T2", price: t2, kind: "target" }],
       rows: four(at(r1.price), at(t1), at(t2), lv(stop)),
       note: `Rise to ${tag(r1)}, then a red 15m close below it. Stop on a 15m close.`,
+      track: { side: "down", level: r1.price, confirm: r1.price, stop, t1, t2 },
     });
   };
   const sellPe = () => {
@@ -220,6 +226,7 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
       lines: [{ label: `Sell ${strike} PE`, price: s1.price, kind: "entry" }, { label: "SL", price: stop, kind: "stop" }, { label: "T1", price: t1, kind: "target" }, { label: "T2", price: t2, kind: "target" }],
       rows: four(at(s1.price), at(t1), at(t2), lv(stop)),
       note: `Dip to ${tag(s1)}, then a green 15m close above it. Stop on a 15m close.`,
+      track: { side: "up", level: s1.price, confirm: s1.price, stop, t1, t2 },
     });
   };
   const bearCall = (L: Level | null = r1) => {
@@ -238,6 +245,7 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
       lines: [{ label: "Bear call", price: L.price, kind: "entry" }, { label: "SL", price: stop, kind: "stop" }, ...(b1 ? [{ label: "T1", price: b1.price, kind: "target" as const }] : []), ...(b2 ? [{ label: "T2", price: b2.price, kind: "target" as const }] : [])],
       rows: four(at(L.price), b1 ? at(b1.price) : "—", b2 ? at(b2.price) : "—", lv(stop)),
       note: `Rise to ${tag(L)}, then a red 15m close below it. Stop on a 15m close above ${lv(stop)}.`,
+      track: { side: "down", level: L.price, confirm: L.price, stop, t1: b1?.price ?? null, t2: b2?.price ?? null },
       extra: sellExtra(cr, spreadSize().lots),
     });
   };
@@ -256,6 +264,7 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
       lines: [{ label: "Bull put", price: L.price, kind: "entry" }, { label: "SL", price: stop, kind: "stop" }, ...(a1 ? [{ label: "T1", price: a1.price, kind: "target" as const }] : []), ...(a2 ? [{ label: "T2", price: a2.price, kind: "target" as const }] : [])],
       rows: four(at(L.price), a1 ? at(a1.price) : "—", a2 ? at(a2.price) : "—", lv(stop)),
       note: `Dip to ${tag(L)}, then a green 15m close above it. Stop on a 15m close below ${lv(stop)}.`,
+      track: { side: "up", level: L.price, confirm: L.price, stop, t1: a1?.price ?? null, t2: a2?.price ?? null },
       extra: sellExtra(cr, spreadSize().lots),
     });
   };
