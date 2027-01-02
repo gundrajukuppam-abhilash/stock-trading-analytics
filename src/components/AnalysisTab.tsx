@@ -1,167 +1,649 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { analyze, type GroupStat } from "@/lib/analytics";
 import { fmtDate, fmtMonth, inr, inrSigned, pct, pnlClass } from "@/lib/format";
 import { istDate } from "@/lib/instruments";
+import type { KiteMargins } from "@/lib/kite";
+import { type CapitalMove, type Position, capitalFlow, mergeMoves, parseFundsStatement, roiOf, roiReport } from "@/lib/roi";
+import { parseCsv } from "@/lib/tradebook";
 import type { RoundTrip, Trade } from "@/lib/types";
-import { DailyPnlBars, DrawdownChart, EquityCurve, GroupBars } from "./charts";
-import { useZoom } from "./zoom";
+import { CapitalChart, GroupBars, RoiCurve, RoiDrawdown } from "./charts";
+import { useTraderSettings } from "./CallPlanCard";
 
-type Period = "all" | "fy" | "lastfy" | "90" | "30";
+type Period = "today" | "week" | "month" | "fy" | "all";
 
-/** Indian financial year (Apr–Mar) containing `d`, as [start, end] YYYY-MM-DD. */
-function fyRange(d: Date, offset = 0): [string, string] {
-  const y = (d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1) + offset;
-  return [`${y}-04-01`, `${y + 1}-03-31`];
+const PERIODS: [Period, string, string][] = [
+  ["today", "Today", "Today"],
+  ["week", "This week", "Week"],
+  ["month", "This month", "Month"],
+  ["fy", "This FY", "FY"],
+  ["all", "All time", "All"],
+];
+
+const todayIst = () => istDate(new Date().toISOString());
+
+/** Start date (YYYY-MM-DD, IST) of the period, or "" for all time. */
+function periodStart(p: Period): string {
+  const t = todayIst();
+  if (p === "today") return t;
+  if (p === "month") return t.slice(0, 8) + "01";
+  if (p === "fy") {
+    const y = Number(t.slice(0, 4)) - (Number(t.slice(5, 7)) < 4 ? 1 : 0);
+    return `${y}-04-01`;
+  }
+  if (p === "week") {
+    const d = new Date(`${t}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+    return d.toISOString().slice(0, 10);
+  }
+  return "";
 }
 
-export default function AnalysisTab({ trades }: { trades: Trade[] }) {
-  const [period, setPeriod] = useState<Period>("all");
-  const [segment, setSegment] = useState("all");
-  const [style, setStyle] = useState("all");
+const pct1 = (n: number | null | undefined) => (n == null ? "—" : `${n > 0 ? "+" : n < 0 ? "−" : ""}${Math.abs(n * 100).toFixed(1)}%`);
+const pct0 = (n: number) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${Math.abs(Math.round(n * 100))}%`;
+const cls = (n: number | null | undefined) => (n == null ? "" : pnlClass(n));
 
-  const a = useMemo(() => {
-    const now = new Date();
-    let range: [string, string] = ["0000-00-00", "9999-99-99"];
-    if (period === "fy") range = fyRange(now);
-    if (period === "lastfy") range = fyRange(now, -1);
-    if (period === "90" || period === "30") {
-      const from = new Date(now.getTime() - Number(period) * 86_400_000);
-      range = [from.toISOString().slice(0, 10), "9999-99-99"];
+interface CapitalSetting {
+  amount: number;
+  source: "zerodha" | "manual" | "default";
+  at: string;
+}
+
+/** Everything in the trading account: free funds plus margin in use. */
+const zerodhaCapital = (m: KiteMargins | null) => (m?.equity ? Math.round(m.equity.net + (m.equity.utilised?.debits ?? 0)) : null);
+
+function useStored<T>(key: string, initial: T): [T, (v: T) => void] {
+  const [v, setV] = useState<T>(initial);
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(key);
+      if (raw) setV(JSON.parse(raw));
+    } catch {
+      /* keep initial */
     }
-    const filter = (rt: RoundTrip) => {
-      const d = istDate(rt.exitTime);
-      return (
-        d >= range[0] &&
-        d <= range[1] &&
-        (segment === "all" || rt.instrument === segment) &&
-        (style === "all" || (style === "intraday") === rt.intraday)
-      );
-    };
-    return analyze(trades, filter);
-  }, [trades, period, segment, style]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  const save = (x: T) => {
+    setV(x);
+    try {
+      localStorage.setItem(key, JSON.stringify(x));
+    } catch {
+      /* private mode */
+    }
+  };
+  return [v, save];
+}
 
-  const eqZoom = useZoom(a.daily.length);
-  const s = a.summary;
-  if (trades.length === 0) {
-    return <div className="empty">Upload a tradebook above to see your analysis.</div>;
-  }
+export default function AnalysisTab({
+  trades,
+  userId,
+  demo,
+  margins,
+  onTradeFiles,
+  onFetch,
+  onClear,
+}: {
+  trades: Trade[];
+  userId: string;
+  demo: boolean;
+  margins: KiteMargins | null;
+  onTradeFiles: (files: File[]) => Promise<string>;
+  onFetch?: () => Promise<void>;
+  onClear: () => void;
+}) {
+  const [period, setPeriod] = useState<Period>("fy");
+  const [trader] = useTraderSettings();
+  const [stored, setStored] = useStored<CapitalSetting | null>(`tl_roi_capital:${userId}`, null);
+  const [moves, setMoves] = useStored<CapitalMove[]>(`tl_capital_moves:${userId}`, []);
+  const [nifty, setNifty] = useState<{ date: string; close: number }[]>([]);
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const [fetching, setFetching] = useState(false);
+  const wantFetch = useRef(false);
 
-  const topSymbols = a.bySymbol.slice(0, 8);
-  const bottomSymbols = a.bySymbol.filter((g) => g.pnl < 0).slice(-8).reverse();
+  useEffect(() => {
+    fetch("/api/nifty/history")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => j?.bars && setNifty(j.bars.map((b: { date: string; close: number }) => ({ date: b.date, close: b.close }))))
+      .catch(() => {});
+  }, []);
+
+  // Capital: what the trader saved, else Zerodha's funds, else the trade-settings capital.
+  const zc = zerodhaCapital(margins);
+  const capital: CapitalSetting = stored ?? (zc ? { amount: zc, source: "zerodha", at: "" } : { amount: trader.capital, source: "default", at: "" });
+
+  // "Fetch" reloads the Zerodha overview; take the new funds once they arrive.
+  useEffect(() => {
+    if (wantFetch.current && zc) {
+      wantFetch.current = false;
+      setStored({ amount: zc, source: "zerodha", at: new Date().toISOString() });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [margins]);
+
+  const fetchFromZerodha = async () => {
+    setFetching(true);
+    try {
+      if (onFetch) {
+        wantFetch.current = true;
+        await onFetch();
+      } else if (zc) setStored({ amount: zc, source: "zerodha", at: new Date().toISOString() });
+    } finally {
+      setFetching(false);
+    }
+  };
+
+  const allRts = useMemo(() => analyze(trades).roundTrips, [trades]);
+  const from = periodStart(period);
+  const to = todayIst();
+  const rts = useMemo(() => allRts.filter((r) => istDate(r.exitTime) >= from), [allRts, from]);
+  const report = useMemo(() => roiReport(rts, nifty, from || undefined), [rts, nifty, from]);
+  const legacy = useMemo(() => analyze(trades, (r: RoundTrip) => istDate(r.exitTime) >= from), [trades, from]);
+
+  const positionsAll = useMemo(() => roiReport(allRts).positions, [allRts]);
+  const month = roiOf(positionsAll.filter((p) => istDate(p.exitTime) >= periodStart("month")));
+  const today = roiOf(positionsAll.filter((p) => istDate(p.exitTime) === to));
+
+  const dailyPnl = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const r of allRts) m.set(istDate(r.exitTime), (m.get(istDate(r.exitTime)) ?? 0) + r.netPnl);
+    return [...m.entries()].map(([date, pnl]) => ({ date, pnl }));
+  }, [allRts]);
+  const flowFrom = from || [...moves.map((m) => m.date), ...dailyPnl.map((d) => d.date)].sort()[0] || to;
+  const flow = useMemo(() => capitalFlow(capital.amount, moves, dailyPnl, flowFrom, to), [capital.amount, moves, dailyPnl, flowFrom, to]);
+
+  const tradeDates = trades.map((t) => istDate(t.time)).sort();
+  const moveDates = moves.map((m) => m.date).sort();
+
+  const handleFunds = async (files: File[]) => {
+    let added: CapitalMove[] = [];
+    let skipped = 0;
+    for (const f of files) {
+      const r = parseFundsStatement(parseCsv((await f.text()).replace(/^\uFEFF/, "")));
+      added = added.concat(r.moves);
+      skipped += r.skipped;
+    }
+    const merged = mergeMoves(moves, added);
+    setMoves(merged);
+    return `Found ${merged.length - moves.length} new additions/withdrawals${skipped ? `, skipped ${skipped} rows` : ""}.`;
+  };
+
+  const run = async (fn: () => Promise<string>) => {
+    try {
+      setNote({ ok: true, text: await fn() });
+    } catch (e) {
+      setNote({ ok: false, text: e instanceof Error ? e.message : "Could not read that file" });
+    }
+  };
+
+  const periodLabel = PERIODS.find((p) => p[0] === period)![1];
+  const usedShare = capital.amount > 0 ? report.used / capital.amount : 0;
+  const s = legacy.summary;
 
   return (
-    <div className="stack">
-      <div className="filters" role="group" aria-label="Filters">
-        <div className="chips scroll" role="tablist" aria-label="Period">
-          {(
-            [
-              ["all", "All time"],
-              ["fy", "This FY"],
-              ["lastfy", "Last FY"],
-              ["90", "90 days"],
-              ["30", "30 days"],
-            ] as [Period, string][]
-          ).map(([k, l]) => (
-            <button key={k} className="chip" role="tab" aria-selected={period === k} onClick={() => setPeriod(k)}>
-              {l}
+    <div className="stack roi">
+      <div className="roi-head">
+        <div className="chips scroll" role="group" aria-label="Period">
+          {PERIODS.map(([k, long, short]) => (
+            <button key={k} className="chip" aria-pressed={period === k} onClick={() => setPeriod(k)}>
+              <span className="desk-only-inline">{long}</span>
+              <span className="phone-only-inline">{short}</span>
             </button>
           ))}
         </div>
-        <select value={segment} onChange={(e) => setSegment(e.target.value)} aria-label="Instrument">
-          <option value="all">All instruments</option>
-          <option value="EQUITY">Equity</option>
-          <option value="FUTURE">Futures</option>
-          <option value="OPTION">Options</option>
-        </select>
-        <select value={style} onChange={(e) => setStyle(e.target.value)} aria-label="Style">
-          <option value="all">Intraday + positional</option>
-          <option value="intraday">Intraday only</option>
-          <option value="positional">Positional only</option>
-        </select>
-        {s.trades > 0 && (
-          <span className="muted small">
-            {fmtDate(s.firstDate)} – {fmtDate(s.lastDate)} · {s.trades.toLocaleString("en-IN")} closed trades over{" "}
-            {s.tradingDays} days
-          </span>
-        )}
       </div>
 
-      {s.trades === 0 ? (
-        <div className="empty card">No closed trades match these filters.</div>
+      <DataBar
+        demo={demo}
+        trades={trades.length}
+        tradeRange={tradeDates.length ? [tradeDates[0], tradeDates[tradeDates.length - 1]] : null}
+        fundsRange={moveDates.length ? [moveDates[0], moveDates[moveDates.length - 1]] : null}
+        note={note}
+        fetching={fetching}
+        onTrades={(f) => run(() => onTradeFiles(f))}
+        onFunds={(f) => run(() => handleFunds(f))}
+        onFetch={onFetch ? () => run(async () => (await onFetch(), "Fetched today's trades from Kite.")) : undefined}
+        onClear={() => {
+          if (confirm("Remove all uploaded tradebooks and funds statements from this browser?")) {
+            onClear();
+            setMoves([]);
+          }
+        }}
+      />
+
+      {trades.length === 0 ? (
+        <div className="empty card">Upload a Console tradebook to see your ROI.</div>
       ) : (
         <>
-          <div className="tiles">
-            <Tile label="Net realised P&L" value={inrSigned(s.netPnl)} cls={pnlClass(s.netPnl)} sub={`Gross ${inrSigned(s.grossPnl)} · charges ≈ ${inr(s.charges)}`} />
-            <Tile label="Win rate" value={pct(s.winRate)} sub={`${s.wins} wins · ${s.losses} losses`} />
-            <Tile label="Profit factor" value={Number.isFinite(s.profitFactor) ? s.profitFactor.toFixed(2) : "∞"} sub="Gross wins ÷ gross losses" />
-            <Tile label="Average win" value={inrSigned(s.avgWin)} cls="pos" sub={`Avg loss ${inrSigned(s.avgLoss)} · expectancy ${inrSigned(s.expectancy)}/trade`} />
-            <Tile label="Max drawdown" value={inr(s.maxDrawdown)} cls={s.maxDrawdown < 0 ? "neg" : ""} sub={`Green days ${s.greenDays}/${s.tradingDays}`} />
-            <Tile label="Best / worst trade" value={`${inrSigned(s.largestWin)}`} cls="pos" sub={`Worst ${inrSigned(s.largestLoss)}`} />
+          <div className="roi-top">
+            <section className="card roi-hero">
+              <div className="roi-hero-head">
+                <span className="muted small">
+                  ROI on used capital · {periodLabel}
+                  {report.firstDate ? ` (${fmtDate(report.firstDate)} – ${fmtDate(report.lastDate)})` : ""}
+                </span>
+                <CapitalControl capital={capital} canFetch={!demo && (!!onFetch || !!zc)} fetching={fetching} onSave={(amount) => setStored({ amount, source: "manual", at: new Date().toISOString() })} onFetch={fetchFromZerodha} />
+              </div>
+              {report.trades === 0 ? (
+                <div className="empty">No closed trades in this period.</div>
+              ) : (
+                <>
+                  <div className="roi-big-row">
+                    <span className={`big-num roi-big ${cls(report.roi)}`}>{pct1(report.roi)}</span>
+                    <span className="num muted roi-net">{inrSigned(report.net)} net</span>
+                  </div>
+                  <div>
+                    <div className="roi-used-line small">
+                      <span>
+                        <strong className="num">{inr(report.used)}</strong> used of {inr(capital.amount)}
+                      </span>
+                      <span className="num">{Math.round(usedShare * 100)}%</span>
+                    </div>
+                    <div className="roi-bar">
+                      <i style={{ width: `${Math.min(100, usedShare * 100)}%` }} />
+                    </div>
+                    <div className="muted small" style={{ marginTop: 6 }}>
+                      Used = the most money you had in trades at one time (premium paid, spread max loss, margin for sold options)
+                    </div>
+                  </div>
+                  <div className="roi-mini">
+                    <Mini label="On total capital" value={pct1(capital.amount ? report.net / capital.amount : null)} cls={cls(report.net)} />
+                    <Mini label="Nifty same period" value={pct1(report.niftyReturn)} cls={cls(report.niftyReturn)} />
+                    <Mini label="Charges took" value={report.used ? `${((report.charges / report.used) * 100).toFixed(1)}%` : "—"} sub={inr(report.charges)} />
+                  </div>
+                </>
+              )}
+            </section>
+            <div className="roi-side">
+              <Side label="This month" w={month} />
+              <Side label="Today" w={today} />
+            </div>
           </div>
 
-          {a.insights.length > 0 && (
-            <section className="card">
-              <h2 style={{ marginBottom: 12 }}>What stands out</h2>
-              <div className="insights">
-                {a.insights.map((i) => (
-                  <div key={i.title} className={`insight ${i.tone}`}>
-                    <div className="title">
-                      <span aria-hidden>{i.tone === "good" ? "▲" : i.tone === "bad" ? "▼" : "●"}</span>
-                      {i.title}
-                    </div>
-                    <div className="detail">{i.detail}</div>
-                  </div>
-                ))}
+          {report.trades > 0 && (
+            <>
+              <div className="tiles roi-kpis">
+                <Tile label="Avg return per trade" value={pct1(report.avgRet)} cls={cls(report.avgRet)} sub="on money each trade used" />
+                <Tile
+                  label="Avg win / avg loss"
+                  value={`${pct0(report.avgWinRet)} / ${pct0(report.avgLossRet)}`}
+                  sub={report.avgLossRet ? `win is ${(report.avgWinRet / -report.avgLossRet).toFixed(1)}× the loss` : undefined}
+                />
+                <Tile label="Win rate" value={pct(report.winRate)} sub={`${report.positions.filter((p) => p.netPnl > 0).length} of ${report.trades} trades`} />
+                <Tile label="Worst drawdown" value={pct1(report.maxDrawdown)} cls={report.maxDrawdown < 0 ? "neg" : ""} sub="of used capital" />
               </div>
-            </section>
+
+              <section className="card">
+                <div className="card-head">
+                  <h2>ROI over time</h2>
+                  <div className="legend">
+                    <span>
+                      <i style={{ background: "var(--series-1)" }} />
+                      Your ROI
+                    </span>
+                    <span>
+                      <i style={{ background: "var(--series-2)" }} />
+                      Nifty
+                    </span>
+                  </div>
+                </div>
+                <RoiCurve data={report.curve} />
+                <div className="muted small" style={{ margin: "6px 0 0 56px" }}>
+                  Drawdown from best ROI
+                </div>
+                <RoiDrawdown data={report.curve} />
+              </section>
+            </>
           )}
 
-          <div className="grid grid-2">
-          <div className="card">
-            <div className="card-head">
-              <h2>Cumulative P&amp;L</h2>
-              <span className={`${pnlClass(s.netPnl)}`} style={{ fontWeight: 600 }}>
-                {inrSigned(s.netPnl)}
-              </span>
-            </div>
-            <EquityCurve data={a.daily} zoom={eqZoom} />
-            <div className="muted small" style={{ margin: "8px 0 0 64px" }}>
-              Drawdown (distance below previous peak)
-            </div>
-            <DrawdownChart data={a.daily} zoom={eqZoom} />
-          </div>
+          <CapitalMoves
+            flow={flow}
+            moves={moves.filter((m) => m.date >= flowFrom && m.date <= to)}
+            onAdd={(m) => setMoves(mergeMoves(moves, [m]))}
+            onRemove={(m) => setMoves(moves.filter((x) => x !== m))}
+          />
 
-          <div className="card">
-            <div className="card-head">
-              <h2>Daily P&amp;L</h2>
-              <Legend />
-            </div>
-            <DailyPnlBars data={a.daily} />
-          </div>
-          </div>
+          {report.trades > 0 && (
+            <>
+              <div className="grid grid-2">
+                <section className="card">
+                  <h2 style={{ marginBottom: 12 }}>Monthly ROI</h2>
+                  <div className="roi-months">
+                    {report.monthly.map((m) => (
+                      <div key={m.month} className="roi-month" style={monthStyle(m.roi)} title={inrSigned(m.net)}>
+                        <span className="small">{fmtMonth(m.month)}</span>
+                        <strong className="num">{pct1(m.roi)}</strong>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="muted small" style={{ marginTop: 10 }}>
+                    {report.monthly.filter((m) => (m.roi ?? 0) > 0).length} green months of {report.monthly.length}
+                  </div>
+                </section>
+                <section className="card">
+                  <h2 style={{ marginBottom: 4 }}>Where your ROI comes from</h2>
+                  {report.byStrategy.map((g) => {
+                    const max = Math.max(...report.byStrategy.map((x) => Math.abs(x.roi ?? 0)), 0.0001);
+                    return (
+                      <div key={g.strategy} className="roi-strat">
+                        <div className="roi-strat-top">
+                          <span>{g.strategy}</span>
+                          <strong className={`num ${cls(g.roi)}`}>{pct1(g.roi)}</strong>
+                        </div>
+                        <div className="roi-bar thin">
+                          <i style={{ width: `${(Math.abs(g.roi ?? 0) / max) * 100}%`, background: (g.roi ?? 0) >= 0 ? "var(--profit)" : "var(--loss)" }} />
+                        </div>
+                        <div className="muted small">
+                          {inrSigned(g.net)} · {g.trades} trades · {pct(g.winRate)} win · {inr(g.used)} used
+                        </div>
+                      </div>
+                    );
+                  })}
+                  <div className="muted small" style={{ marginTop: 10 }}>
+                    ROI on the capital each strategy used.
+                  </div>
+                </section>
+              </div>
 
-          <div className="grid grid-2">
-            <GroupCard title="Monthly P&L" data={a.monthly} vertical labelFormatter={fmtMonth} />
-            <GroupCard title="By day of week" data={a.byWeekday} vertical />
-            <GroupCard title="Top symbols" data={topSymbols} />
-            <GroupCard title="Worst symbols" data={bottomSymbols} empty="No losing symbols 🎉" />
-            <GroupCard title="By instrument" data={a.byInstrument} labelFormatter={(k) => k.charAt(0) + k.slice(1).toLowerCase()} />
-            <GroupCard title="By holding period" data={a.byHolding} />
-            <GroupCard title="Intraday vs positional" data={a.byStyle} />
-            <GroupCard title="Long vs short" data={a.byDirection} />
-          </div>
+              <div className="grid grid-2">
+                <TradeList title="Best trades by return" list={report.best} empty="No winning trades yet" />
+                <TradeList title="Worst trades by return" list={report.worst} empty="No losing trades 🎉" />
+              </div>
 
-          <div className="card">
-            <div className="card-head">
-              <h2>Tax view (indicative)</h2>
-              <span className="muted small">Not tax advice — confirm with your CA / Console tax P&amp;L</span>
-            </div>
-            <GroupTable data={a.taxBuckets} />
-          </div>
+              <details className="card roi-more">
+                <summary>Tax view and other breakdowns</summary>
+                <div className="grid grid-2" style={{ marginTop: 12 }}>
+                  <GroupCard title="By symbol" data={legacy.bySymbol.slice(0, 10)} />
+                  <GroupCard title="By day of week" data={legacy.byWeekday} vertical />
+                  <GroupCard title="By holding period" data={legacy.byHolding} />
+                  <GroupCard title="Intraday vs positional" data={legacy.byStyle} />
+                </div>
+                <h3 style={{ margin: "16px 0 8px" }}>Tax view (indicative)</h3>
+                <p className="muted small">Not tax advice. Confirm with your CA / Console tax P&amp;L.</p>
+                <GroupTable data={legacy.taxBuckets} />
+                <p className="muted small" style={{ marginTop: 8 }}>
+                  {s.trades} closed round trips · gross {inrSigned(s.grossPnl)} · charges ≈ {inr(s.charges)} · profit factor{" "}
+                  {Number.isFinite(s.profitFactor) ? s.profitFactor.toFixed(2) : "∞"}
+                </p>
+              </details>
+            </>
+          )}
         </>
       )}
+    </div>
+  );
+}
+
+function monthStyle(roi: number | null) {
+  if (roi == null) return { border: "1px dashed var(--border-2)" };
+  const a = Math.min(Math.abs(roi) / 0.1, 1) * 0.5 + 0.12;
+  return { background: roi >= 0 ? `rgba(52,211,153,${a})` : `rgba(248,113,113,${a})` };
+}
+
+function DataBar({
+  demo,
+  trades,
+  tradeRange,
+  fundsRange,
+  note,
+  fetching,
+  onTrades,
+  onFunds,
+  onFetch,
+  onClear,
+}: {
+  demo: boolean;
+  trades: number;
+  tradeRange: [string, string] | null;
+  fundsRange: [string, string] | null;
+  note: { ok: boolean; text: string } | null;
+  fetching: boolean;
+  onTrades: (f: File[]) => void;
+  onFunds: (f: File[]) => void;
+  onFetch?: () => void;
+  onClear: () => void;
+}) {
+  const tIn = useRef<HTMLInputElement>(null);
+  const fIn = useRef<HTMLInputElement>(null);
+  const pick = (ref: React.RefObject<HTMLInputElement | null>, fn: (f: File[]) => void) => (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files?.length) fn([...e.target.files]);
+    if (ref.current) ref.current.value = "";
+  };
+  return (
+    <div className="card roi-data">
+      <input ref={tIn} type="file" accept=".csv,text/csv" multiple hidden onChange={pick(tIn, onTrades)} />
+      <input ref={fIn} type="file" accept=".csv,text/csv" multiple hidden onChange={pick(fIn, onFunds)} />
+      <div className="roi-data-item small">
+        <span className={tradeRange ? "pos" : "muted"}>{tradeRange ? "✓" : "○"}</span> <strong>Trades</strong>{" "}
+        {tradeRange ? `${fmtDate(tradeRange[0])} – ${fmtDate(tradeRange[1])} · ${trades.toLocaleString("en-IN")} fills` : "none yet"}
+        {demo ? <span className="muted"> (sample)</span> : <span className="muted"> · past from tradebook uploads, today from Kite</span>}
+      </div>
+      <div className="roi-data-item small">
+        <span className={fundsRange ? "pos" : "muted"}>{fundsRange ? "✓" : "○"}</span> <strong>Funds statement</strong>{" "}
+        {fundsRange ? `${fmtDate(fundsRange[0])} – ${fmtDate(fundsRange[1])}` : "not uploaded"}
+        <span className="muted"> · for additions and withdrawals</span>
+      </div>
+      <div className="roi-data-btns">
+        <button className="chip" onClick={() => tIn.current?.click()}>
+          Upload tradebook
+        </button>
+        <button className="chip" onClick={() => fIn.current?.click()}>
+          Upload funds statement
+        </button>
+        {onFetch && (
+          <button className="chip" onClick={onFetch} disabled={fetching}>
+            {fetching ? "Fetching…" : "Fetch today from Kite"}
+          </button>
+        )}
+        {!demo && trades > 0 && (
+          <button className="chip" onClick={onClear}>
+            Clear uploads
+          </button>
+        )}
+      </div>
+      {note ? <div className={`small ${note.ok ? "muted" : "neg"}`}>{note.text}</div> : null}
+      <div className="muted small">Console → Reports → Tradebook (trades) and Console → Funds → Statement (funds), download CSV.</div>
+    </div>
+  );
+}
+
+function CapitalControl({
+  capital,
+  canFetch,
+  fetching,
+  onSave,
+  onFetch,
+}: {
+  capital: CapitalSetting;
+  canFetch: boolean;
+  fetching: boolean;
+  onSave: (n: number) => void;
+  onFetch: () => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [val, setVal] = useState("");
+  const src =
+    capital.source === "zerodha"
+      ? `Zerodha${capital.at ? `, ${new Date(capital.at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" })}` : ""}`
+      : capital.source === "manual"
+        ? "typed in"
+        : "from trade settings";
+  if (editing) {
+    return (
+      <form
+        className="roi-cap"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const n = Number(val.replace(/[₹,\s]/g, ""));
+          if (n > 0) onSave(Math.round(n));
+          setEditing(false);
+        }}
+      >
+        <label className="small muted" htmlFor="roi-cap-in">
+          Capital ₹
+        </label>
+        <input id="roi-cap-in" className="num" inputMode="numeric" autoFocus value={val} onChange={(e) => setVal(e.target.value)} style={{ width: 120 }} />
+        <button className="chip" type="submit">
+          Save
+        </button>
+        <button className="chip" type="button" onClick={() => setEditing(false)}>
+          Cancel
+        </button>
+      </form>
+    );
+  }
+  return (
+    <div className="roi-cap">
+      <span className="small">
+        Capital <strong className="num">{inr(capital.amount)}</strong> <span className="muted">· {src}</span>
+      </span>
+      <button
+        className="chip"
+        onClick={() => {
+          setVal(String(capital.amount));
+          setEditing(true);
+        }}
+      >
+        Edit
+      </button>
+      {canFetch && (
+        <button className="chip" onClick={onFetch} disabled={fetching}>
+          {fetching ? "Fetching…" : "Fetch from Zerodha"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function CapitalMoves({
+  flow,
+  moves,
+  onAdd,
+  onRemove,
+}: {
+  flow: ReturnType<typeof capitalFlow>;
+  moves: CapitalMove[];
+  onAdd: (m: CapitalMove) => void;
+  onRemove: (m: CapitalMove) => void;
+}) {
+  const [adding, setAdding] = useState(false);
+  const [date, setDate] = useState(todayIst());
+  const [amt, setAmt] = useState("");
+  const [kind, setKind] = useState<"add" | "withdraw">("add");
+  return (
+    <section className="card">
+      <div className="card-head">
+        <h2>Capital moves</h2>
+        <span className="muted small">Additions and withdrawals don&apos;t change ROI</span>
+      </div>
+      <div className="roi-flow">
+        <Mini label="Started with" value={inr(flow.start)} />
+        <Mini label="Added" value={flow.added ? `+${inr(flow.added)}` : inr(0)} cls={flow.added ? "pos" : ""} />
+        <Mini label="Withdrawn" value={flow.withdrawn ? `−${inr(flow.withdrawn)}` : inr(0)} cls={flow.withdrawn ? "neg" : ""} />
+        <Mini label="Trading P&L" value={inrSigned(flow.pnl)} cls={pnlClass(flow.pnl)} />
+        <Mini label="Capital now" value={inr(flow.now)} />
+      </div>
+      <div className="roi-moves">
+        <div style={{ minWidth: 0 }}>{flow.series.length > 1 ? <CapitalChart data={flow.series} /> : <div className="empty">No moves or trades in this period.</div>}</div>
+        <div>
+          <div className="muted small">Moves</div>
+          {moves.length === 0 ? (
+            <div className="muted small" style={{ padding: "10px 0" }}>
+              None in this period. Upload your funds statement or add one.
+            </div>
+          ) : (
+            [...moves]
+              .reverse()
+              .slice(0, 8)
+              .map((m) => (
+                <div key={`${m.date}${m.amount}${m.note}`} className="roi-move">
+                  <span>
+                    {fmtDate(m.date)} <span className="muted small">· {m.amount > 0 ? "Added" : "Withdrawal"}</span>
+                  </span>
+                  <span className={`num ${pnlClass(m.amount)}`}>
+                    {inrSigned(m.amount)}
+                    <button className="roi-x" aria-label={`Remove ${fmtDate(m.date)} ${inrSigned(m.amount)}`} onClick={() => onRemove(m)}>
+                      ×
+                    </button>
+                  </span>
+                </div>
+              ))
+          )}
+          {adding ? (
+            <form
+              className="roi-add"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const n = Number(amt.replace(/[₹,\s]/g, ""));
+                if (n > 0 && date) onAdd({ date, amount: kind === "add" ? n : -n, note: "Typed in" });
+                setAmt("");
+                setAdding(false);
+              }}
+            >
+              <select value={kind} onChange={(e) => setKind(e.target.value as "add" | "withdraw")} aria-label="Type">
+                <option value="add">Added</option>
+                <option value="withdraw">Withdrawn</option>
+              </select>
+              <input type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-label="Date" />
+              <input inputMode="numeric" placeholder="₹ amount" value={amt} onChange={(e) => setAmt(e.target.value)} aria-label="Amount" style={{ width: 110 }} />
+              <button className="chip" type="submit">
+                Save
+              </button>
+            </form>
+          ) : (
+            <button className="chip" style={{ marginTop: 10 }} onClick={() => setAdding(true)}>
+              Add entry
+            </button>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function TradeList({ title, list, empty }: { title: string; list: Position[]; empty: string }) {
+  return (
+    <section className="card">
+      <h2 style={{ marginBottom: 4 }}>{title}</h2>
+      {list.length === 0 ? (
+        <div className="empty">{empty}</div>
+      ) : (
+        list.map((p, i) => (
+          <div key={i} className="roi-trade">
+            <div style={{ minWidth: 0 }}>
+              <div>{p.label}</div>
+              <div className="muted small">
+                {fmtDate(p.exitTime)} · {p.strategy}
+              </div>
+            </div>
+            <div style={{ textAlign: "right" }}>
+              <strong className={`num ${pnlClass(p.netPnl)}`}>{pct0(p.ret)}</strong>
+              <div className="num muted small">{inrSigned(p.netPnl)}</div>
+            </div>
+          </div>
+        ))
+      )}
+    </section>
+  );
+}
+
+function Side({ label, w }: { label: string; w: ReturnType<typeof roiOf> }) {
+  return (
+    <div className="card">
+      <div className="muted small">{label}</div>
+      <div className={`big-num roi-side-num ${cls(w.roi)}`}>{pct1(w.roi)}</div>
+      <div className="muted small num">{w.trades ? `${inrSigned(w.net)} · ${w.trades} trade${w.trades === 1 ? "" : "s"}` : "No closed trades"}</div>
+    </div>
+  );
+}
+
+function Mini({ label, value, sub, cls = "" }: { label: string; value: string; sub?: string; cls?: string }) {
+  return (
+    <div className="roi-mini-box">
+      <div className="muted small">{label}</div>
+      <div className={`num roi-mini-val ${cls}`}>
+        {value} {sub ? <span className="muted small">{sub}</span> : null}
+      </div>
     </div>
   );
 }
@@ -176,57 +658,16 @@ function Tile({ label, value, sub, cls = "" }: { label: string; value: string; s
   );
 }
 
-function Legend() {
-  return (
-    <div className="legend">
-      <span>
-        <i style={{ background: "var(--profit)" }} />
-        Profit
-      </span>
-      <span>
-        <i style={{ background: "var(--loss)" }} />
-        Loss
-      </span>
-    </div>
-  );
-}
-
-function GroupCard({
-  title,
-  data,
-  vertical,
-  labelFormatter,
-  empty = "No data",
-}: {
-  title: string;
-  data: GroupStat[];
-  vertical?: boolean;
-  labelFormatter?: (k: string) => string;
-  empty?: string;
-}) {
-  const [asTable, setAsTable] = useState(false);
+function GroupCard({ title, data, vertical }: { title: string; data: GroupStat[]; vertical?: boolean }) {
   return (
     <div className="card">
-      <div className="card-head">
-        <h2>{title}</h2>
-        {data.length > 0 && (
-          <button className="btn btn-sm" onClick={() => setAsTable(!asTable)}>
-            {asTable ? "Chart" : "Table"}
-          </button>
-        )}
-      </div>
-      {data.length === 0 ? (
-        <div className="empty">{empty}</div>
-      ) : asTable ? (
-        <GroupTable data={data} labelFormatter={labelFormatter} />
-      ) : (
-        <GroupBars data={data} vertical={vertical} labelFormatter={labelFormatter} />
-      )}
+      <h2 style={{ marginBottom: 8 }}>{title}</h2>
+      {data.length === 0 ? <div className="empty">No data</div> : <GroupBars data={data} vertical={vertical} />}
     </div>
   );
 }
 
-function GroupTable({ data, labelFormatter = (k) => k }: { data: GroupStat[]; labelFormatter?: (k: string) => string }) {
+function GroupTable({ data }: { data: GroupStat[] }) {
   return (
     <div className="table-wrap">
       <table>
@@ -241,7 +682,7 @@ function GroupTable({ data, labelFormatter = (k) => k }: { data: GroupStat[]; la
         <tbody>
           {data.map((g) => (
             <tr key={g.key}>
-              <td>{labelFormatter(g.key)}</td>
+              <td>{g.key}</td>
               <td className={`num ${pnlClass(g.pnl)}`}>{inrSigned(g.pnl)}</td>
               <td className="num">{g.trades}</td>
               <td className="num">{pct(g.winRate)}</td>
