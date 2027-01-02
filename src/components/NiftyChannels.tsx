@@ -38,7 +38,7 @@ import { dayBias, type GradeResult, gradeCall, scorecard, type SetupScore, sessi
 import { useAlerts } from "./alerts";
 import { dayLean, type HigherFrame, intradayTrend, type LeanRead, leanSide, withToday } from "@/lib/day-lean";
 import { impliedVol, monthlyExpiry, nextExpiry, NIFTY_OPTIONS, type OptionSpec, stockStrikeStep, yearsTo } from "@/lib/nifty-options";
-import { bothCalls, type GapKind, gapStats, nextSession, type ScenarioTrade, tomorrowPlan } from "@/lib/nifty-scenarios";
+import { bothCalls, type GapKind, gapStats, nextSession, tomorrowPlan } from "@/lib/nifty-scenarios";
 import { NIFTY, NIFTY50_STOCKS, symbolOf } from "@/lib/symbols";
 import { type PanelCtx, PlanPanel, ScenarioPanel, SpreadPanel, useTraderSettings } from "./CallPlanCard";
 import { spreadFor } from "@/lib/nifty-spread";
@@ -254,7 +254,6 @@ export default function NiftyChannels({ funds = null, headless = false, onSummar
   const [drawn, setDrawn] = useState<ManualChannel[]>([]);
   const [taps, setTaps] = useState<{ i: number; price: number }[] | null>(null);
   const [trader, setTrader] = useTraderSettings();
-  const [panel, setPanel] = useState(true);
   const [gapPick, setGapPick] = useState<GapKind>("flat");
   /** Which call panel shows: today's running session or tomorrow's plan (default: today while trading, tomorrow after the close). */
   const [view, setView] = useState<"today" | "tomorrow" | null>(null);
@@ -650,13 +649,6 @@ export default function NiftyChannels({ funds = null, headless = false, onSummar
   const planLines = open
     ? tradeLines(open, open.entryIndex - start, "o", `Bought ${rightOf(open)}`)
     : nextCalls.flatMap((t) => tradeLines(t, n - start + (formingBar ? 1 : 0), `w${t.side}`, `Buy ${rightOf(t)}`));
-  const watch = items
-    .flatMap((it) =>
-      triggers(it.ch, last, n, frame)
-        .filter((t) => PLAN_SETUPS.includes(t.name))
-        .map((t) => ({ channel: it.key, text: `${SETUP_LABEL[t.name]} — ${t.text.replace(/ Target .*$/, "")}`, near: Math.abs(lineAt(it.ch, n).mid - ltp) })),
-    )
-    .sort((a, b) => a.near - b.near);
   // Project to the end of the current session, or through the whole next one once today is over; daily and weekly: two holds ahead.
   const future = frame.intraday ? Math.max(1, (sessionDone ? frame.perDay : candlesLeft(frame, last.time)) - (formingBar ? 1 : 0)) : 2 * frame.maxHold;
   const shown = items.filter((it) => (it.auto ? show[it.key] : show.drawn));
@@ -1105,20 +1097,9 @@ export default function NiftyChannels({ funds = null, headless = false, onSummar
           onPick={taps ? pick : undefined}
           draft={(taps ?? []).filter((t) => t.i >= start).map((t) => ({ i: t.i - start, price: t.price }))}
           trades={marks}
-          lines={[...sigmaLines, ...(keyLevels.length ? levelLines : oiLines), ...(cf ? [...(open && shownView === "today" ? planLines : []), ...stratLines] : [...(shownView === "tomorrow" ? tomorrowLines : planLines), ...stratLines])]}
+          lines={[...sigmaLines, ...(keyLevels.length ? levelLines : oiLines), ...(cf ? [...(open && shownView === "today" ? planLines : []), ...stratLines] : [...(!frame.intraday ? [] : shownView === "tomorrow" ? tomorrowLines : planLines), ...stratLines])]}
           points={shownView === "tomorrow" && !cf ? gapPoints : []}
           forming={!!formingBar}
-          overlay={
-            !frame.intraday ? (
-              panel ? (
-                <PositionalPanel sym={sym.code} frame={frame} next={nextLive} labelOf={labelOf} watch={watch} onHide={() => setPanel(false)} />
-              ) : (
-                <button className="btn btn-sm" onClick={() => setPanel(true)}>
-                  Show levels
-                </button>
-              )
-            ) : null
-          }
           height={460}
           ariaLabel={`${sym.name} ${frame.label} candles with price channels and the call-buy plan`}
         />
@@ -1277,73 +1258,6 @@ function ChartPicker({ symbol, tf, onChange, bare }: { symbol: string; tf: Frame
             </button>
           ))}
         </div>
-      </div>
-    </div>
-  );
-}
-
-const panelBox: React.CSSProperties = {
-  background: "color-mix(in srgb, var(--surface) 92%, transparent)",
-  border: "1px solid var(--border)",
-  borderRadius: 8,
-  padding: "8px 10px",
-  fontSize: 12,
-  lineHeight: 1.45,
-  boxShadow: "0 1px 3px rgba(0,0,0,.12)",
-};
-
-/** Daily and weekly charts: the next likely long trade in price terms (no option sizing). */
-function PositionalPanel({
-  sym,
-  frame,
-  next,
-  labelOf,
-  watch,
-  onHide,
-}: {
-  sym: string;
-  frame: Frame;
-  next: ScenarioTrade | null;
-  labelOf: (k: string) => string;
-  watch: { channel: string; text: string }[];
-  onHide: () => void;
-}) {
-  return (
-    <div style={panelBox}>
-      <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-        <div style={{ fontWeight: 700, fontSize: 13 }}>
-          {sym} · {frame.label} · next long setup
-        </div>
-        <button onClick={onHide} aria-label="Hide levels" style={{ background: "none", border: 0, color: "var(--text-2)", cursor: "pointer", fontSize: 14, lineHeight: 1 }}>
-          ×
-        </button>
-      </div>
-      {next ? (
-        <>
-          <div>
-            <strong>{labelOf(next.channel)}</strong> {SETUP_LABEL[next.setup].toLowerCase()} — {next.trigger.replace(/^A green \S+ candle/, "a green candle")}
-          </div>
-          <div>
-            Buy ≈ {px(next.entry)} · <span className="neg">SL {px(next.stop)}</span> · <span className="pos">Target {px(next.target)}</span> · else exit after{" "}
-            {frame.maxHold} candles
-          </div>
-          <div className="muted">
-            Risk {px(next.risk, next.entry)} for {px(next.reward, next.entry)} ({(next.reward / next.risk).toFixed(1)}× on paper)
-            {next.record && next.record.trades > 0 && ` · tested: ${next.record.trades} trades, ${Math.round((next.record.wins / next.record.trades) * 100)}% gained`}
-          </div>
-        </>
-      ) : (
-        <div>
-          <strong>No setup with R:R above 1:1 from here.</strong>
-          {watch[0] && (
-            <div className="muted">
-              Watch: {labelOf(watch[0].channel)} — {watch[0].text}
-            </div>
-          )}
-        </div>
-      )}
-      <div className="muted" style={{ marginTop: 4, fontSize: 11 }}>
-        Price levels only · rules, not advice
       </div>
     </div>
   );
