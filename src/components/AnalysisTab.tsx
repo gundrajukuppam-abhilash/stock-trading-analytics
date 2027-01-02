@@ -10,7 +10,7 @@ import { type CapitalMove, type LedgerBalance, type Position, capitalFlow, ledge
 import type { RoundTrip, Trade } from "@/lib/types";
 import { CapitalChart, GroupBars, RoiCurve, RoiDrawdown } from "./charts";
 import { useTraderSettings } from "./CallPlanCard";
-import { PeriodPicker, periodStart, todayIst, usePeriod } from "./PeriodPicker";
+import { PeriodPicker, todayIst, usePeriod } from "./PeriodPicker";
 
 const pct1 = (n: number | null | undefined) => (n == null ? "—" : `${n > 0 ? "+" : n < 0 ? "−" : ""}${Math.abs(n * 100).toFixed(1)}%`);
 const pct0 = (n: number) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${Math.abs(Math.round(n * 100))}%`;
@@ -123,10 +123,36 @@ export default function AnalysisTab({
   const windowRoi = (a: string, b: string) => {
     const w = roiOf(positionsAll.filter((p) => istDate(p.exitTime) >= a && istDate(p.exitTime) <= b));
     const used = peakUsedBetween(allLegs, a, b);
-    return { ...w, used, roi: used > 0 ? w.net / used : null };
+    return { ...w, used, roi: used > 0 && w.trades ? w.net / used : null };
   };
-  const month = windowRoi(periodStart("month"), today0);
-  const today = windowRoi(today0, today0);
+  // Side cards follow the selected period: the same length of time just before it, and the
+  // latest day in it that had closed trades (the best day for "All").
+  const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400e3).toISOString().slice(0, 10);
+  const prev = useMemo(() => {
+    if (!from) return null;
+    // Month/week/FY: the whole previous one. Today: yesterday. Custom: the same number of days before.
+    const pTo = addDays(from, -1);
+    const days = Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400e3) + 1;
+    const pFrom =
+      range.period === "month"
+        ? pTo.slice(0, 8) + "01"
+        : range.period === "fy"
+          ? `${Number(from.slice(0, 4)) - 1}-04-01`
+          : range.period === "week"
+            ? addDays(from, -7)
+            : addDays(pTo, -(days - 1));
+    return { from: pFrom, to: pTo, w: windowRoi(pFrom, pTo) };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [from, to, range.period, positionsAll, allLegs]);
+  const dayPick = useMemo(() => {
+    const byDay = new Map<string, number>();
+    for (const p of report.positions) byDay.set(istDate(p.exitTime), (byDay.get(istDate(p.exitTime)) ?? 0) + p.netPnl);
+    const days = [...byDay.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+    if (!days.length) return null;
+    const d = from ? days[days.length - 1][0] : days.reduce((b, x) => (x[1] > b[1] ? x : b))[0];
+    return { date: d, w: windowRoi(d, d) };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [report.positions, from, positionsAll, allLegs]);
 
   const dailyPnl = useMemo(() => {
     const m = new Map<string, number>();
@@ -258,8 +284,12 @@ export default function AnalysisTab({
               )}
             </section>
             <div className="roi-side">
-              <Side label="This month" w={month} />
-              <Side label="Today" w={today} />
+              {prev ? <Side label={`${PREV_LABEL[range.period] ?? "Previous period"} · ${fmtRange(prev.from, prev.to)}`} w={prev.w} /> : null}
+              {dayPick ? (
+                <Side label={`${from ? "Latest day" : "Best day"} · ${fmtDate(dayPick.date)}`} w={dayPick.w} />
+              ) : (
+                <Side label="Latest day" w={roiOf([])} />
+              )}
             </div>
           </div>
 
@@ -662,6 +692,12 @@ function TradeList({ title, list, empty }: { title: string; list: Position[]; em
       )}
     </section>
   );
+}
+
+const PREV_LABEL: Record<string, string> = { today: "Day before", week: "Last week", month: "Last month", fy: "Last FY" };
+
+function fmtRange(a: string, b: string) {
+  return a === b ? fmtDate(a) : `${fmtDate(a)} – ${fmtDate(b)}`;
 }
 
 function Side({ label, w }: { label: string; w: ReturnType<typeof roiOf> }) {
