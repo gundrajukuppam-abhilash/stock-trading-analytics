@@ -283,7 +283,7 @@ export default function HomeTab({
               <li>Live Kite prices and Options OI</li>
               <li>OI check on every call, lots from your funds</li>
               <li>Signals scan and Algo trading</li>
-              <li>Your P&amp;L, positions and trade log</li>
+              <li>Your P&amp;L, positions and trade insights</li>
             </ul>
             <a className="btn btn-primary" href="/api/auth/login">
               Login with Zerodha

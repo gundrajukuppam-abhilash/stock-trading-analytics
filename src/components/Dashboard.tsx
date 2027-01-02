@@ -11,7 +11,7 @@ import AlgoTab from "./AlgoTab";
 import SignalsTab from "./SignalsTab";
 import AnalysisTab from "./AnalysisTab";
 import NiftyTab from "./NiftyTab";
-import TradesTab from "./TradesTab";
+import InsightsTab from "./InsightsTab";
 
 export interface Overview {
   profile: KiteProfile;
@@ -290,7 +290,16 @@ export default function Dashboard({
                   />
                 )
               )}
-              {tab === "trades" && <TradesTab trades={allTrades} />}
+              {tab === "trades" &&
+                loaded && (
+                  <InsightsTab
+                    trades={allTrades}
+                    demo={demo}
+                    onTradeFiles={handleFiles}
+                    onFetch={demo ? undefined : loadOverview}
+                    onClear={() => saveUploaded([])}
+                  />
+                )}
             </>
           )}
           {signalsSeen && !guest && (
@@ -312,7 +321,7 @@ export default function Dashboard({
         {(
           [
             ["analysis", "P&L analysis", "pnl"],
-            ["trades", "Trade log", "log"],
+            ["trades", "Insights", "log"],
           ] as [Tab, string, IconName][]
         ).map(([k, label, icon]) => (
           <button key={k} className="nav-item" role="menuitem" aria-current={tab === k ? "page" : undefined} onClick={() => go(k)}>
@@ -358,7 +367,7 @@ const LOCK_TEXT: Partial<Record<Tab, string>> = {
   signals: "Scans all 50 Nifty stocks for Buy CE and Buy PE setups, using live prices from your Kite account.",
   algo: "Runs the channel strategy live or on paper, and backtests it, using your Kite account.",
   analysis: "Win rate, charges and drawdowns from your Zerodha trades.",
-  trades: "Every closed trade from your Zerodha account, with charges.",
+  trades: "What works in your trading, what loses money, and rules to try.",
 };
 
 function LockedScreen({ tab, onFree }: { tab: Tab; onFree: () => void }) {
@@ -431,7 +440,7 @@ const NAV: [Tab, string, IconName][] = [
   ["signals", "Signals", "signals"],
   ["algo", "Algo trading", "algo"],
   ["analysis", "P&L analysis", "pnl"],
-  ["trades", "Trade log", "log"],
+  ["trades", "Insights", "log"],
 ];
 
 const HEADS: Record<Tab, { kicker: string; title: string; sub: string }> = {
@@ -440,5 +449,5 @@ const HEADS: Record<Tab, { kicker: string; title: string; sub: string }> = {
   signals: { kicker: "Signals", title: "Nifty 50 scan", sub: "Algo strategy on the index and all 50 stocks · calls are Buy CE or Buy PE only" },
   algo: { kicker: "Algo trading", title: "Auto-trade the channel strategy", sub: "Paper trade it live, backtest it, and tune the rules" },
   analysis: { kicker: "P&L", title: "Return on your capital", sub: "ROI on the money you actually used, from your Zerodha trades and uploads" },
-  trades: { kicker: "Trade log", title: "Every closed trade", sub: "Matched buys and sells, with Zerodha charges" },
+  trades: { kicker: "Insights", title: "What your trades say", sub: "What works, what loses money, and rules to try" },
 };
