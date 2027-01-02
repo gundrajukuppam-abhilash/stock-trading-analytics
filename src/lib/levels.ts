@@ -180,20 +180,48 @@ export function buildLevels(x: LevelInputs): Level[] {
   return keep.map((l, i) => ({ n: i + 1, price: Math.round(l.price), kind: l.price > x.spot ? "Resistance" : "Support", sources: l.sources, strength: l.strength }));
 }
 
-/** Price action in a few words, from the last swing highs and lows. */
-export function priceAction(bars: Bar[]): string {
-  const sw = [] as { hi: boolean; p: number }[];
-  const k = 3;
+export interface SwingMark {
+  /** Index into the bars passed in. */
+  i: number;
+  price: number;
+  hi: boolean;
+  /** HH / LH on swing highs, HL / LL on swing lows. */
+  label: "HH" | "LH" | "HL" | "LL";
+}
+
+/** The last two swing highs and two swing lows (3 candles each side), each labelled against the swing before it. */
+export function swingMarks(bars: Bar[], k = 3): SwingMark[] {
+  const sw = [] as { i: number; hi: boolean; p: number }[];
   for (let i = k; i < bars.length - k; i++) {
     const win = bars.slice(i - k, i + k + 1);
-    if (bars[i].high >= Math.max(...win.map((b) => b.high))) sw.push({ hi: true, p: bars[i].high });
-    if (bars[i].low <= Math.min(...win.map((b) => b.low))) sw.push({ hi: false, p: bars[i].low });
+    if (bars[i].high >= Math.max(...win.map((b) => b.high))) sw.push({ i, hi: true, p: bars[i].high });
+    if (bars[i].low <= Math.min(...win.map((b) => b.low))) sw.push({ i, hi: false, p: bars[i].low });
   }
-  const hs = sw.filter((s) => s.hi).slice(-2).map((s) => s.p);
-  const ls = sw.filter((s) => !s.hi).slice(-2).map((s) => s.p);
-  if (hs.length < 2 || ls.length < 2) return "not enough swings yet";
-  const hh = hs[1] > hs[0];
-  const hl = ls[1] > ls[0];
+  const out: SwingMark[] = [];
+  for (const hi of [true, false]) {
+    const three = sw.filter((s) => s.hi === hi).slice(-3);
+    for (let q = 1; q < three.length; q++) {
+      const up = three[q].p > three[q - 1].p;
+      out.push({ i: three[q].i, price: three[q].p, hi, label: hi ? (up ? "HH" : "LH") : up ? "HL" : "LL" });
+    }
+  }
+  return out;
+}
+
+/**
+ * How many candles the price action is read over on each timeframe: 2 sessions of 5-min, 3 of 15-min,
+ * 10 of 1-hour, about 3 months of daily and a year of weekly candles.
+ */
+export const PRICE_ACTION_CANDLES: Record<"5m" | "15m" | "1h" | "1d" | "1wk", number> = { "5m": 150, "15m": 75, "1h": 70, "1d": 60, "1wk": 52 };
+
+/** Price action in a few words, from the last swing highs and lows. */
+export function priceAction(bars: Bar[]): string {
+  const m = swingMarks(bars);
+  const h = m.filter((s) => s.hi).at(-1);
+  const l = m.filter((s) => !s.hi).at(-1);
+  if (!h || !l) return "not enough swings yet";
+  const hh = h.label === "HH";
+  const hl = l.label === "HL";
   if (hh && hl) return "higher highs and higher lows";
   if (!hh && !hl) return "lower highs and lower lows";
   if (!hh && hl) return "lower highs, higher lows: squeezing";

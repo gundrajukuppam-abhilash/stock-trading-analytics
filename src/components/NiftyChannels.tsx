@@ -7,7 +7,7 @@ import { fmtDate, pct } from "@/lib/format";
 import {
   backtest,
   type Bar15,
-  BROAD_CANDLES,
+  BROAD_LOOKBACK,
   candlesLeft,
   type Channel,
   channelFromTaps,
@@ -42,7 +42,7 @@ import { bothCalls, type GapKind, gapStats, nextSession, type ScenarioTrade, tom
 import { NIFTY, NIFTY50_STOCKS, symbolOf } from "@/lib/symbols";
 import { type PanelCtx, PlanPanel, ScenarioPanel, SpreadPanel, useTraderSettings } from "./CallPlanCard";
 import { spreadFor } from "@/lib/nifty-spread";
-import { buildLevels, circled, type Level as KeyLevel, priceAction } from "@/lib/levels";
+import { buildLevels, circled, type Level as KeyLevel, PRICE_ACTION_CANDLES, priceAction, swingMarks } from "@/lib/levels";
 import { LevelsPlan, type ReadItem, useStrategy } from "./LevelsPlan";
 import { type LiveRec, type LiveView, stepLive } from "@/lib/plan-live";
 import { planFor, type PlanCtx, spreadLevel, STRATEGIES } from "@/lib/strategy-plans";
@@ -83,9 +83,9 @@ const AUTO_KEYS: AutoKey[] = ["rising", "falling", "intraday"];
 
 /** The three rule-drawn channels for a timeframe. */
 function autoFor(f: Frame): AutoSet {
-  const span = f.id === "15m" ? "20 sessions" : `${BROAD_CANDLES} candles`;
+  const span = f.id === "15m" ? "20 sessions" : `${BROAD_LOOKBACK[f.id]} candles`;
   return {
-    rising: { label: "Rising", color: "var(--series-1)", about: `the unbroken line touched by the most swing lows (10 candles each side) in the last ${span}`, find: (b, n) => risingChannel(b, n, f) },
+    rising: { label: "Rising", color: "var(--series-1)", about: `the unbroken line touched by the most swing lows in the last ${span}`, find: (b, n) => risingChannel(b, n, f) },
     falling: { label: "Falling", color: "var(--series-3)", about: `the unbroken line touched by the most swing highs in the last ${span}`, find: (b, n) => fallingChannel(b, n, f) },
     intraday: f.intraday
       ? { label: "Intraday", color: "var(--series-4)", about: "through 2-candle swings since yesterday's open, anchored today", find: (b, n) => intradayChannel(b, n, f) }
@@ -661,6 +661,12 @@ export default function NiftyChannels({ funds = null, headless = false, onSummar
   const future = frame.intraday ? Math.max(1, (sessionDone ? frame.perDay : candlesLeft(frame, last.time)) - (formingBar ? 1 : 0)) : 2 * frame.maxHold;
   const shown = items.filter((it) => (it.auto ? show[it.key] : show.drawn));
   const draws: ChannelDraw[] = shown.map(({ key, label, color, ch }) => ({ key, label, color, i0: ch.i0 - start, at: ch.at - start, m: ch.m, low: ch.low, up: ch.up }));
+  // Price action on this timeframe: the last swing highs and lows, tagged HH / LH / HL / LL on the chart.
+  const paFrom = Math.max(0, n - PRICE_ACTION_CANDLES[frame.id]);
+  const paBars = bars.slice(paFrom, n);
+  const paMarks = swingMarks(paBars)
+    .filter((m) => m.i + paFrom >= start)
+    .map((m) => ({ index: m.i + paFrom - start, price: m.price, label: m.label, kind: m.hi ? ("high" as const) : ("low" as const) }));
   const brokenDrawn = drawn.length - items.filter((it) => !it.auto).length;
 
   const pick = (i: number, price: number) => {
@@ -898,7 +904,7 @@ export default function NiftyChannels({ funds = null, headless = false, onSummar
     planCtx = { spot: spotL, lean: leanL, levels: keyLevels, day: forTomorrow ? (tomorrow?.day ?? nextSession(last.day)) : last.day, time: forTomorrow ? "09:15" : last.time, vol, lotSize: sized.lotSize, candle15, adr, at: spreadAt != null ? ([...keyLevels].filter((l) => Math.abs(l.price - spreadAt) <= 20).sort((a, b) => Math.abs(a.price - spreadAt) - Math.abs(b.price - spreadAt))[0]?.n ?? null) : null, funds: funds ?? trader.capital, maxLots: trader.maxLots };
     const m = feed.movers;
     readRow = [
-      { label: "Price action", value: priceAction(bars.filter((b) => days.indexOf(b.day) >= days.length - 3)) },
+      { label: "Price action", value: priceAction(paBars) },
       { label: "Lean", value: leanL, tone: leanL === "positive" ? "pos" : leanL === "negative" ? "neg" : undefined },
       { label: "OI", value: snap?.bias ? `${snap.bias.label} ${snap.bias.pct}% CE-side` : feed.loggedOut ? "log in to Kite" : "—", tone: snap?.bias?.label === "Bullish" ? "pos" : snap?.bias?.label === "Bearish" ? "neg" : undefined },
       { label: "Stocks", value: m ? `${m.breadth.up}/50 up` : "—", tone: m ? (m.breadth.up >= 30 ? "pos" : m.breadth.down >= 30 ? "neg" : undefined) : undefined },
@@ -1061,6 +1067,7 @@ export default function NiftyChannels({ funds = null, headless = false, onSummar
         <CandleChart
           bars={visible.map((b) => ({ key: String(b.t), date: b.day, end: b.day, open: b.open, high: b.high, low: b.low, close: b.close }))}
           channels={draws}
+          markers={paMarks}
           future={future}
           tickAt={(i) =>
             (i === 0 && frame.intraday) ||

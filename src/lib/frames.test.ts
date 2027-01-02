@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  BROAD_LOOKBACK,
   type Bar15,
   backtest,
   candleEnd,
@@ -144,5 +145,13 @@ describe("symbols", () => {
     expect(new Set(SYMBOLS.map((s) => s.code)).size).toBe(51);
     expect(symbolOf("M&M")?.yahoo).toBe("M&M.NS");
     expect(symbolOf("nope")).toBeUndefined();
+  });
+});
+
+describe("broad channel lookback per timeframe", () => {
+  it("keeps Nifty 15-min at 20 sessions and sizes the others to their chart", () => {
+    expect(BROAD_LOOKBACK["15m"]).toBe(500);
+    expect(BROAD_LOOKBACK["1d"]).toBeLessThan(500);
+    expect(BROAD_LOOKBACK["1wk"]).toBeLessThan(BROAD_LOOKBACK["1d"]);
   });
 });
