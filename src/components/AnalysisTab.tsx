@@ -6,7 +6,7 @@ import { fmtDate, fmtMonth, inr, inrSigned, pct, pnlClass } from "@/lib/format";
 import { istDate } from "@/lib/instruments";
 import { SHEET_ACCEPT, readSheetFile } from "@/lib/read-sheet-file";
 import type { KiteMargins } from "@/lib/kite";
-import { type CapitalMove, type Position, capitalFlow, mergeMoves, openLegs, parseFundsStatement, peakUsedBetween, roiOf, roiReport } from "@/lib/roi";
+import { type CapitalMove, type LedgerBalance, type Position, capitalFlow, ledgerCapitalFlow, mergeBalances, mergeMoves, openLegs, parseFundsStatement, peakUsedBetween, roiOf, roiReport } from "@/lib/roi";
 import type { RoundTrip, Trade } from "@/lib/types";
 import { CapitalChart, GroupBars, RoiCurve, RoiDrawdown } from "./charts";
 import { useTraderSettings } from "./CallPlanCard";
@@ -68,6 +68,7 @@ export default function AnalysisTab({
   const [trader] = useTraderSettings();
   const [stored, setStored] = useStored<CapitalSetting | null>(`tl_roi_capital:${userId}`, null);
   const [moves, setMoves] = useStored<CapitalMove[]>(`tl_capital_moves:${userId}`, []);
+  const [balances, setBalances] = useStored<LedgerBalance[]>(`tl_ledger_cash:${userId}`, []);
   const [nifty, setNifty] = useState<{ date: string; close: number }[]>([]);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [fetching, setFetching] = useState(false);
@@ -135,10 +136,12 @@ export default function AnalysisTab({
   const flowFrom = from || [...moves.map((m) => m.date), ...dailyPnl.map((d) => d.date)].sort()[0] || today0;
   // Capital is known today; walk back through deposits, withdrawals and P&L to the period's end.
   const flow = useMemo(() => {
+    // With a ledger: its own daily cash balance (margin blocked added back). Pledges are shown apart.
+    if (balances.length) return ledgerCapitalFlow({ balances, capitalToday: capital.amount, today: today0, moves, dailyPnl, from: flowFrom, to });
     const all = capitalFlow(capital.amount, moves, dailyPnl, flowFrom, today0);
     const atEnd = [...all.series].reverse().find((x) => x.date <= to)?.capital ?? all.start;
     return capitalFlow(atEnd, moves, dailyPnl, flowFrom, to);
-  }, [capital.amount, moves, dailyPnl, flowFrom, to, today0]);
+  }, [capital.amount, moves, dailyPnl, flowFrom, to, today0, balances]);
   /** The account's capital during the period: its highest level then (not today's). */
   const periodCapital = Math.max(...flow.series.filter((x) => x.date >= (from || flowFrom)).map((x) => x.capital), flow.now);
 
@@ -147,12 +150,15 @@ export default function AnalysisTab({
 
   const handleFunds = async (files: File[]) => {
     let added: CapitalMove[] = [];
+    let bals: LedgerBalance[] = [];
     let skipped = 0;
     for (const f of files) {
       const r = parseFundsStatement(await readSheetFile(f));
       added = added.concat(r.moves);
+      bals = mergeBalances(bals, r.balances);
       skipped += r.skipped;
     }
+    if (bals.length) setBalances(mergeBalances(balances, bals));
     if (added.length === 0) throw new Error("Upload failed: no deposits or withdrawals found. Use Console → Funds → Statement → Download CSV or XLSX.");
     const merged = mergeMoves(moves, added);
     setMoves(merged);
@@ -229,7 +235,10 @@ export default function AnalysisTab({
                   <div>
                     <div className="roi-used-line small">
                       <span>
-                        <strong className="num">{inr(report.used)}</strong> used of {inr(periodCapital)}{range.period !== "all" && Math.abs(periodCapital - capital.amount) > 1 ? " (your capital then)" : ""}
+                        <strong className="num">{inr(report.used)}</strong> used of {inr(periodCapital)}
+                        {balances.length ? " cash" : ""}
+                        {range.period !== "all" && Math.abs(periodCapital - capital.amount) > 1 ? " (then)" : ""}
+                        {usedShare > 1 && "pledged" in flow && flow.pledged ? " · more than cash, backed by pledged holdings" : ""}
                       </span>
                       <span className="num">{Math.round(usedShare * 100)}%</span>
                     </div>
@@ -292,6 +301,7 @@ export default function AnalysisTab({
 
           <CapitalMoves
             flow={flow}
+            ended={to < today0}
             moves={moves.filter((m) => m.date >= flowFrom && m.date <= to)}
             onAdd={(m) => setMoves(mergeMoves(moves, [m]))}
             onRemove={(m) => setMoves(moves.filter((x) => x !== m))}
@@ -519,11 +529,13 @@ function CapitalControl({
 
 function CapitalMoves({
   flow,
+  ended,
   moves,
   onAdd,
   onRemove,
 }: {
-  flow: ReturnType<typeof capitalFlow>;
+  flow: ReturnType<typeof capitalFlow> & { pledged?: number };
+  ended: boolean;
   moves: CapitalMove[];
   onAdd: (m: CapitalMove) => void;
   onRemove: (m: CapitalMove) => void;
@@ -543,8 +555,14 @@ function CapitalMoves({
         <Mini label="Added" value={flow.added ? `+${inr(flow.added)}` : inr(0)} cls={flow.added ? "pos" : ""} />
         <Mini label="Withdrawn" value={flow.withdrawn ? `−${inr(flow.withdrawn)}` : inr(0)} cls={flow.withdrawn ? "neg" : ""} />
         <Mini label="Trading P&L" value={inrSigned(flow.pnl)} cls={pnlClass(flow.pnl)} />
-        <Mini label="Capital now" value={inr(flow.now)} />
+        <Mini label={ended ? "Ended with" : "Capital now"} value={inr(flow.now)} />
+        {flow.pledged ? <Mini label="Pledged holdings (today)" value={inr(flow.pledged)} /> : null}
       </div>
+      {flow.pledged ? (
+        <p className="muted small roi-note">
+          Cash from your funds statement&apos;s own balances. Pledged holdings aren&apos;t in it, so they&apos;re shown apart, at today&apos;s value.
+        </p>
+      ) : null}
       <div className="roi-moves">
         <div style={{ minWidth: 0 }}>{flow.series.length > 1 ? <CapitalChart data={flow.series} /> : <div className="empty">No moves or trades in this period.</div>}</div>
         <div>
