@@ -6,7 +6,7 @@ import { fmtDate, fmtMonth, inr, inrSigned, pct, pnlClass } from "@/lib/format";
 import { istDate } from "@/lib/instruments";
 import { SHEET_ACCEPT, readSheetFile } from "@/lib/read-sheet-file";
 import type { KiteMargins } from "@/lib/kite";
-import { type CapitalMove, type Position, capitalFlow, mergeMoves, parseFundsStatement, roiOf, roiReport } from "@/lib/roi";
+import { type CapitalMove, type Position, capitalFlow, mergeMoves, openLegs, parseFundsStatement, peakUsedBetween, roiOf, roiReport } from "@/lib/roi";
 import type { RoundTrip, Trade } from "@/lib/types";
 import { CapitalChart, GroupBars, RoiCurve, RoiDrawdown } from "./charts";
 import { useTraderSettings } from "./CallPlanCard";
@@ -109,16 +109,23 @@ export default function AnalysisTab({
     }
   };
 
-  const allRts = useMemo(() => analyze(trades).roundTrips, [trades]);
+  const matched = useMemo(() => analyze(trades), [trades]);
+  const allRts = matched.roundTrips;
+  const allLegs = useMemo(() => [...matched.roundTrips, ...openLegs(matched.openLots)], [matched]);
   const { from, to } = range;
   const today0 = todayIst();
   const rts = useMemo(() => allRts.filter((r) => istDate(r.exitTime) >= from && istDate(r.exitTime) <= to), [allRts, from, to]);
-  const report = useMemo(() => roiReport(rts, nifty, from || undefined), [rts, nifty, from]);
+  const report = useMemo(() => roiReport(rts, nifty, from || undefined, { allLegs, periodEnd: to }), [rts, nifty, from, to, allLegs]);
   const legacy = useMemo(() => analyze(trades, (r: RoundTrip) => istDate(r.exitTime) >= from && istDate(r.exitTime) <= to), [trades, from, to]);
 
-  const positionsAll = useMemo(() => roiReport(allRts).positions, [allRts]);
-  const month = roiOf(positionsAll.filter((p) => istDate(p.exitTime) >= periodStart("month")));
-  const today = roiOf(positionsAll.filter((p) => istDate(p.exitTime) === today0));
+  const positionsAll = useMemo(() => roiReport(allRts, [], undefined, { allLegs }).positions, [allRts, allLegs]);
+  const windowRoi = (a: string, b: string) => {
+    const w = roiOf(positionsAll.filter((p) => istDate(p.exitTime) >= a && istDate(p.exitTime) <= b));
+    const used = peakUsedBetween(allLegs, a, b);
+    return { ...w, used, roi: used > 0 ? w.net / used : null };
+  };
+  const month = windowRoi(periodStart("month"), today0);
+  const today = windowRoi(today0, today0);
 
   const dailyPnl = useMemo(() => {
     const m = new Map<string, number>();
@@ -126,7 +133,14 @@ export default function AnalysisTab({
     return [...m.entries()].map(([date, pnl]) => ({ date, pnl }));
   }, [allRts]);
   const flowFrom = from || [...moves.map((m) => m.date), ...dailyPnl.map((d) => d.date)].sort()[0] || today0;
-  const flow = useMemo(() => capitalFlow(capital.amount, moves, dailyPnl, flowFrom, to), [capital.amount, moves, dailyPnl, flowFrom, to]);
+  // Capital is known today; walk back through deposits, withdrawals and P&L to the period's end.
+  const flow = useMemo(() => {
+    const all = capitalFlow(capital.amount, moves, dailyPnl, flowFrom, today0);
+    const atEnd = [...all.series].reverse().find((x) => x.date <= to)?.capital ?? all.start;
+    return capitalFlow(atEnd, moves, dailyPnl, flowFrom, to);
+  }, [capital.amount, moves, dailyPnl, flowFrom, to, today0]);
+  /** The account's capital during the period: its highest level then (not today's). */
+  const periodCapital = Math.max(...flow.series.filter((x) => x.date >= (from || flowFrom)).map((x) => x.capital), flow.now);
 
   const tradeDates = trades.map((t) => istDate(t.time)).sort();
   const moveDates = moves.map((m) => m.date).sort();
@@ -155,7 +169,7 @@ export default function AnalysisTab({
   };
 
   const periodLabel = range.label;
-  const usedShare = capital.amount > 0 ? report.used / capital.amount : 0;
+  const usedShare = periodCapital > 0 ? report.used / periodCapital : 0;
   const s = legacy.summary;
 
   return (
@@ -215,7 +229,7 @@ export default function AnalysisTab({
                   <div>
                     <div className="roi-used-line small">
                       <span>
-                        <strong className="num">{inr(report.used)}</strong> used of {inr(capital.amount)}
+                        <strong className="num">{inr(report.used)}</strong> used of {inr(periodCapital)}{range.period !== "all" && Math.abs(periodCapital - capital.amount) > 1 ? " (your capital then)" : ""}
                       </span>
                       <span className="num">{Math.round(usedShare * 100)}%</span>
                     </div>
@@ -223,11 +237,11 @@ export default function AnalysisTab({
                       <i style={{ width: `${Math.min(100, usedShare * 100)}%` }} />
                     </div>
                     <div className="muted small" style={{ marginTop: 6 }}>
-                      Used = the most money you had in trades at one time (premium paid, spread max loss, margin for sold options)
+                      Used = the most money tied up in trades at one time: premium for bought options, broker margin for spreads (about ₹44k a lot) and sold options (about 7% of value)
                     </div>
                   </div>
                   <div className="roi-mini">
-                    <Mini label="On total capital" value={pct1(capital.amount ? report.net / capital.amount : null)} cls={cls(report.net)} />
+                    <Mini label="On total capital" value={pct1(periodCapital ? report.net / periodCapital : null)} cls={cls(report.net)} />
                     <Mini label="Nifty same period" value={pct1(report.niftyReturn)} cls={cls(report.niftyReturn)} />
                     <Mini label="Charges took" value={report.used ? `${((report.charges / report.used) * 100).toFixed(1)}%` : "—"} sub={inr(report.charges)} />
                   </div>
