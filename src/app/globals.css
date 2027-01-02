@@ -708,3 +708,9 @@ select { height: 36px; border: 1px solid var(--border-2); border-radius: 10px; b
 .chart-full-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 8px; }
 .chart-full-body { flex: 1; min-height: 0; }
 .roi-moves-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+.roi-sum { display: flex; flex-direction: column; gap: 2px; margin: 8px 0 4px; max-width: 520px; }
+.roi-sum-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 6px 0; border-bottom: 1px dashed var(--border-2, #222); }
+.roi-sum-row .num { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.roi-sum-total { border-bottom: 0; border-top: 1px solid var(--text, #ddd); font-weight: 600; padding-top: 8px; margin-top: 2px; }
+.roi-flow-apart { margin-top: 8px; max-width: 260px; }
