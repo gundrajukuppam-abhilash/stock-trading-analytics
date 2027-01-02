@@ -10,7 +10,7 @@ import { type CapitalMove, type FoObligation, loadDaily, mergeObligations, saveD
 import type { RoundTrip, Trade } from "@/lib/types";
 import { CapitalChart, GroupBars, RoiCurve, RoiDrawdown } from "./charts";
 import { useTraderSettings } from "./CallPlanCard";
-import { PeriodPicker, todayIst, usePeriod } from "./PeriodPicker";
+import { type Period, PeriodPicker, todayIst, usePeriod } from "./PeriodPicker";
 
 const pct1 = (n: number | null | undefined) => (n == null ? "—" : `${n > 0 ? "+" : n < 0 ? "−" : ""}${Math.abs(n * 100).toFixed(1)}%`);
 const pct0 = (n: number) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${Math.abs(Math.round(n * 100))}%`;
@@ -64,7 +64,9 @@ export default function AnalysisTab({
   onFetch?: () => Promise<{ ok: boolean; message: string }>;
   onClear: () => void;
 }) {
-  const [range, setPeriod, setRange] = usePeriod();
+  const [range, setPeriod, setRange, setBoth] = usePeriod();
+  // A tapped Monthly ROI tile filters the page; `prev` is the period to go back to.
+  const [monthSel, setMonthSel] = useState<{ month: string; prev: { period: Period; from: string; to: string } } | null>(null);
   const [trader] = useTraderSettings();
   const [stored, setStored] = useStored<CapitalSetting | null>(`tl_roi_capital:${userId}`, null);
   const [moves, setMoves] = useStored<CapitalMove[]>(`tl_capital_moves:${userId}`, []);
@@ -125,6 +127,38 @@ export default function AnalysisTab({
   const today0 = todayIst();
   const rts = useMemo(() => allRts.filter((r) => istDate(r.exitTime) >= from && istDate(r.exitTime) <= to), [allRts, from, to]);
   const report = useMemo(() => roiReport(rts, nifty, from || undefined, { allLegs, periodEnd: to }), [rts, nifty, from, to, allLegs]);
+  // With a month tapped, the tiles keep showing every month of the period it was tapped from.
+  const tileReport = useMemo(() => {
+    if (!monthSel) return report;
+    const { from: a, to: b } = monthSel.prev;
+    const base = allRts.filter((r) => istDate(r.exitTime) >= a && istDate(r.exitTime) <= b);
+    return roiReport(base, nifty, a || undefined, { allLegs, periodEnd: b });
+  }, [monthSel, report, allRts, nifty, allLegs]);
+  const monthRange = (m: string): [string, string] => {
+    const [y, mo] = m.split("-").map(Number);
+    const end = new Date(Date.UTC(y, mo, 0)).toISOString().slice(0, 10);
+    return [`${m}-01`, end < today0 ? end : today0];
+  };
+  // Picking another period by hand drops the month selection.
+  useEffect(() => {
+    if (!monthSel) return;
+    const [a, b] = monthRange(monthSel.month);
+    if (range.period !== "custom" || range.from !== a || range.to !== b) setMonthSel(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [range.period, range.from, range.to]);
+  const top = useRef<HTMLDivElement>(null);
+  const tapMonth = (m: string) => {
+    if (monthSel?.month === m) {
+      const p = monthSel.prev;
+      setMonthSel(null);
+      setBoth(p.period, p.period === "custom" ? [p.from, p.to] : monthRange(m));
+    } else {
+      const prev = monthSel?.prev ?? { period: range.period, from: range.from, to: range.to };
+      setMonthSel({ month: m, prev });
+      setBoth("custom", monthRange(m));
+    }
+    top.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
   const legacy = useMemo(() => analyze(trades, (r: RoundTrip) => istDate(r.exitTime) >= from && istDate(r.exitTime) <= to, foMap), [trades, from, to, foMap]);
 
   const positionsAll = useMemo(() => roiReport(allRts, [], undefined, { allLegs }).positions, [allRts, allLegs]);
@@ -229,10 +263,20 @@ export default function AnalysisTab({
   const s = legacy.summary;
 
   return (
-    <div className="stack roi">
+    <div className="stack roi" ref={top}>
       <div className="roi-head">
         <PeriodPicker range={range} onPick={setPeriod} onRange={setRange} />
       </div>
+      {monthSel && (
+        <div className="roi-month-banner">
+          <span>
+            Showing <strong>{fmtMonth(monthSel.month)}</strong>
+          </span>
+          <button className="chip" onClick={() => tapMonth(monthSel.month)}>
+            ✕ Back to {monthSel.prev.period === "custom" ? `${fmtDate(monthSel.prev.from)} – ${fmtDate(monthSel.prev.to)}` : PERIOD_NAME[monthSel.prev.period]}
+          </button>
+        </div>
+      )}
 
       <DataBar
         demo={demo}
@@ -367,21 +411,31 @@ export default function AnalysisTab({
             onRemove={(rm) => setMoves(moves.filter((x) => !rm.includes(x)))}
           />
 
-          {report.trades > 0 && (
+          {(report.trades > 0 || monthSel) && (
             <>
               <div className="grid grid-2">
                 <section className="card">
-                  <h2 style={{ marginBottom: 12 }}>Monthly ROI</h2>
+                  <h2 style={{ marginBottom: 4 }}>Monthly ROI</h2>
+                  <div className="muted small" style={{ marginBottom: 12 }}>
+                    {monthSel ? "Tap the month again to go back" : "Tap a month to see just that month"}
+                  </div>
                   <div className="roi-months">
-                    {report.monthly.map((m) => (
-                      <div key={m.month} className="roi-month" style={monthStyle(m.roi)} title={inrSigned(m.net)}>
+                    {tileReport.monthly.map((m) => (
+                      <button
+                        key={m.month}
+                        className={`roi-month${monthSel?.month === m.month ? " on" : ""}`}
+                        aria-pressed={monthSel?.month === m.month}
+                        style={monthStyle(m.roi)}
+                        title={inrSigned(m.net)}
+                        onClick={() => tapMonth(m.month)}
+                      >
                         <span className="small">{fmtMonth(m.month)}</span>
                         <strong className="num">{pct1(m.roi)}</strong>
-                      </div>
+                      </button>
                     ))}
                   </div>
                   <div className="muted small" style={{ marginTop: 10 }}>
-                    {report.monthly.filter((m) => (m.roi ?? 0) > 0).length} green months of {report.monthly.length}
+                    {tileReport.monthly.filter((m) => (m.roi ?? 0) > 0).length} green months of {tileReport.monthly.length}
                   </div>
                 </section>
                 <section className="card">
@@ -800,6 +854,8 @@ function TradeList({ title, list, empty }: { title: string; list: Position[]; em
 const PREV_LABEL: Record<string, string> = { today: "Day before", week: "Last week", month: "Last month", fy: "Last FY" };
 
 /** Capital moves as a sum that adds up exactly in the rounded rupees shown. */
+const PERIOD_NAME: Record<Period, string> = { today: "Today", week: "This week", month: "This month", fy: "This FY", all: "All time", custom: "Custom" };
+
 function FlowSum({ flow, ended }: { flow: ReturnType<typeof capitalFlow>; ended: boolean }) {
   const r = Math.round;
   const rows: { label: string; sub?: string; v: number; show: boolean }[] = [
