@@ -10,35 +10,7 @@ import { type CapitalMove, type Position, capitalFlow, mergeMoves, parseFundsSta
 import type { RoundTrip, Trade } from "@/lib/types";
 import { CapitalChart, GroupBars, RoiCurve, RoiDrawdown } from "./charts";
 import { useTraderSettings } from "./CallPlanCard";
-
-type Period = "today" | "week" | "month" | "fy" | "all";
-
-const PERIODS: [Period, string, string][] = [
-  ["today", "Today", "Today"],
-  ["week", "This week", "Week"],
-  ["month", "This month", "Month"],
-  ["fy", "This FY", "FY"],
-  ["all", "All time", "All"],
-];
-
-const todayIst = () => istDate(new Date().toISOString());
-
-/** Start date (YYYY-MM-DD, IST) of the period, or "" for all time. */
-function periodStart(p: Period): string {
-  const t = todayIst();
-  if (p === "today") return t;
-  if (p === "month") return t.slice(0, 8) + "01";
-  if (p === "fy") {
-    const y = Number(t.slice(0, 4)) - (Number(t.slice(5, 7)) < 4 ? 1 : 0);
-    return `${y}-04-01`;
-  }
-  if (p === "week") {
-    const d = new Date(`${t}T00:00:00Z`);
-    d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
-    return d.toISOString().slice(0, 10);
-  }
-  return "";
-}
+import { PeriodPicker, periodStart, todayIst, usePeriod } from "./PeriodPicker";
 
 const pct1 = (n: number | null | undefined) => (n == null ? "—" : `${n > 0 ? "+" : n < 0 ? "−" : ""}${Math.abs(n * 100).toFixed(1)}%`);
 const pct0 = (n: number) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${Math.abs(Math.round(n * 100))}%`;
@@ -92,7 +64,7 @@ export default function AnalysisTab({
   onFetch?: () => Promise<{ ok: boolean; message: string }>;
   onClear: () => void;
 }) {
-  const [period, setPeriod] = useState<Period>("fy");
+  const [range, setPeriod, setRange] = usePeriod();
   const [trader] = useTraderSettings();
   const [stored, setStored] = useStored<CapitalSetting | null>(`tl_roi_capital:${userId}`, null);
   const [moves, setMoves] = useStored<CapitalMove[]>(`tl_capital_moves:${userId}`, []);
@@ -138,22 +110,22 @@ export default function AnalysisTab({
   };
 
   const allRts = useMemo(() => analyze(trades).roundTrips, [trades]);
-  const from = periodStart(period);
-  const to = todayIst();
-  const rts = useMemo(() => allRts.filter((r) => istDate(r.exitTime) >= from), [allRts, from]);
+  const { from, to } = range;
+  const today0 = todayIst();
+  const rts = useMemo(() => allRts.filter((r) => istDate(r.exitTime) >= from && istDate(r.exitTime) <= to), [allRts, from, to]);
   const report = useMemo(() => roiReport(rts, nifty, from || undefined), [rts, nifty, from]);
-  const legacy = useMemo(() => analyze(trades, (r: RoundTrip) => istDate(r.exitTime) >= from), [trades, from]);
+  const legacy = useMemo(() => analyze(trades, (r: RoundTrip) => istDate(r.exitTime) >= from && istDate(r.exitTime) <= to), [trades, from, to]);
 
   const positionsAll = useMemo(() => roiReport(allRts).positions, [allRts]);
   const month = roiOf(positionsAll.filter((p) => istDate(p.exitTime) >= periodStart("month")));
-  const today = roiOf(positionsAll.filter((p) => istDate(p.exitTime) === to));
+  const today = roiOf(positionsAll.filter((p) => istDate(p.exitTime) === today0));
 
   const dailyPnl = useMemo(() => {
     const m = new Map<string, number>();
     for (const r of allRts) m.set(istDate(r.exitTime), (m.get(istDate(r.exitTime)) ?? 0) + r.netPnl);
     return [...m.entries()].map(([date, pnl]) => ({ date, pnl }));
   }, [allRts]);
-  const flowFrom = from || [...moves.map((m) => m.date), ...dailyPnl.map((d) => d.date)].sort()[0] || to;
+  const flowFrom = from || [...moves.map((m) => m.date), ...dailyPnl.map((d) => d.date)].sort()[0] || today0;
   const flow = useMemo(() => capitalFlow(capital.amount, moves, dailyPnl, flowFrom, to), [capital.amount, moves, dailyPnl, flowFrom, to]);
 
   const tradeDates = trades.map((t) => istDate(t.time)).sort();
@@ -182,21 +154,14 @@ export default function AnalysisTab({
     }
   };
 
-  const periodLabel = PERIODS.find((p) => p[0] === period)![1];
+  const periodLabel = range.label;
   const usedShare = capital.amount > 0 ? report.used / capital.amount : 0;
   const s = legacy.summary;
 
   return (
     <div className="stack roi">
       <div className="roi-head">
-        <div className="chips scroll" role="group" aria-label="Period">
-          {PERIODS.map(([k, long, short]) => (
-            <button key={k} className="chip" aria-pressed={period === k} onClick={() => setPeriod(k)}>
-              <span className="desk-only-inline">{long}</span>
-              <span className="phone-only-inline">{short}</span>
-            </button>
-          ))}
-        </div>
+        <PeriodPicker range={range} onPick={setPeriod} onRange={setRange} />
       </div>
 
       <DataBar
@@ -235,7 +200,7 @@ export default function AnalysisTab({
               <div className="roi-hero-head">
                 <span className="muted small">
                   ROI on used capital · {periodLabel}
-                  {report.firstDate ? ` (${fmtDate(report.firstDate)} – ${fmtDate(report.lastDate)})` : ""}
+                  {report.firstDate && range.period !== "custom" ? ` (${fmtDate(report.firstDate)} – ${fmtDate(report.lastDate)})` : ""}
                 </span>
                 <CapitalControl capital={capital} canFetch={!demo && (!!onFetch || !!zc)} fetching={fetching} onSave={(amount) => setStored({ amount, source: "manual", at: new Date().toISOString() })} onFetch={fetchFromZerodha} />
               </div>
@@ -550,7 +515,7 @@ function CapitalMoves({
   onRemove: (m: CapitalMove) => void;
 }) {
   const [adding, setAdding] = useState(false);
-  const [date, setDate] = useState(todayIst());
+  const [date, setDate] = useState(todayIst);
   const [amt, setAmt] = useState("");
   const [kind, setKind] = useState<"add" | "withdraw">("add");
   return (
