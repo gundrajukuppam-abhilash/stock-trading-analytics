@@ -17,6 +17,7 @@ import {
 } from "recharts";
 import type { DailyPoint, GroupStat } from "@/lib/analytics";
 import type { Bucket, YearStat } from "@/lib/nifty-stats";
+import type { RoiPoint } from "@/lib/roi";
 import { fmtDate, inrCompact, inrSigned, pct } from "@/lib/format";
 import { type Zoom, ZoomFrame, useZoom } from "./zoom";
 
@@ -277,5 +278,118 @@ export function YearlySigma({ data, noun, adjective }: { data: YearStat[]; noun:
         <Bar dataKey="stdev" fill="var(--series-1)" maxBarSize={28} radius={[4, 4, 0, 0]} />
       </BarChart>
     </ResponsiveContainer>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// ROI screen charts
+// ---------------------------------------------------------------------------
+
+
+const pct1 = (n: number) => `${n > 0 ? "+" : ""}${(n * 100).toFixed(1)}%`;
+
+/** Cumulative ROI (%) with Nifty's move over the same days; horizontal + vertical zoom. */
+export function RoiCurve({ data }: { data: RoiPoint[] }) {
+  const z = useZoom(data.length);
+  const view = z.slice(data);
+  const vals = view.flatMap((p) => [p.roi, p.nifty ?? p.roi, 0]);
+  const [lo, hi] = z.applyY(Math.min(...vals), Math.max(...vals));
+  const pad = (hi - lo) * 0.06 || 0.01;
+  return (
+    <ZoomFrame zoom={z} vertical plotLeft={56} plotTop={8} plotBottom={24}>
+      <ResponsiveContainer width="100%" height={260}>
+        <ComposedChart data={view} margin={{ top: 8, right: 8, bottom: 0, left: 8 }}>
+          <CartesianGrid vertical={false} stroke="var(--grid)" />
+          <XAxis dataKey="date" {...AXIS} tickFormatter={fmtDate} minTickGap={40} />
+          <YAxis {...AXIS} width={48} domain={[lo - pad, hi + pad]} allowDataOverflow tickFormatter={(v: number) => `${Math.round(v * 100)}%`} />
+          <ReferenceLine y={0} stroke="var(--text-2)" strokeOpacity={0.4} />
+          <Tooltip
+            cursor={{ stroke: "var(--text-2)", strokeDasharray: "3 3" }}
+            content={({ active, payload }) => {
+              if (!active || !payload?.length) return null;
+              const p = payload[0].payload as RoiPoint;
+              return (
+                <Tip
+                  title={fmtDate(p.date)}
+                  rows={[["Your ROI", pct1(p.roi), cls(p.roi)], ...(p.nifty != null ? ([["Nifty", pct1(p.nifty), cls(p.nifty)]] as [string, string, string?][]) : [])]}
+                />
+              );
+            }}
+          />
+          <Line type="monotone" dataKey="nifty" stroke="var(--series-2)" strokeWidth={2} strokeDasharray="6 5" dot={false} connectNulls isAnimationActive={false} />
+          <Line type="monotone" dataKey="roi" stroke="var(--series-1)" strokeWidth={2.5} dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
+        </ComposedChart>
+      </ResponsiveContainer>
+    </ZoomFrame>
+  );
+}
+
+/** Drawdown below the best ROI so far, in % points. Shares nothing with the zoom above on purpose (kept small). */
+export function RoiDrawdown({ data }: { data: RoiPoint[] }) {
+  return (
+    <ResponsiveContainer width="100%" height={70}>
+      <AreaChart data={data} margin={{ top: 0, right: 8, bottom: 0, left: 8 }}>
+        <XAxis dataKey="date" hide />
+        <YAxis {...AXIS} width={48} tickFormatter={(v: number) => `${Math.round(v * 100)}%`} />
+        <Tooltip
+          content={({ active, payload }) => {
+            if (!active || !payload?.length) return null;
+            const p = payload[0].payload as RoiPoint;
+            return <Tip title={fmtDate(p.date)} rows={[["Below best", pct1(p.drawdown), cls(p.drawdown)]]} />;
+          }}
+        />
+        <Area type="stepAfter" dataKey="drawdown" stroke="var(--loss)" strokeWidth={1.5} fill="var(--loss)" fillOpacity={0.25} isAnimationActive={false} />
+      </AreaChart>
+    </ResponsiveContainer>
+  );
+}
+
+export interface CapitalPoint {
+  date: string;
+  capital: number;
+  move: number;
+}
+
+/** Account capital over time (step), with a dot on each addition / withdrawal. */
+export function CapitalChart({ data }: { data: CapitalPoint[] }) {
+  const z = useZoom(data.length);
+  const view = z.slice(data);
+  const vals = view.map((p) => p.capital);
+  const [lo, hi] = z.applyY(Math.min(...vals), Math.max(...vals));
+  const pad = (hi - lo) * 0.08 || Math.max(1000, hi * 0.05);
+  return (
+    <ZoomFrame zoom={z} vertical plotLeft={64} plotTop={8} plotBottom={24}>
+      <ResponsiveContainer width="100%" height={180}>
+        <ComposedChart data={view} margin={{ top: 8, right: 8, bottom: 0, left: 8 }}>
+          <CartesianGrid vertical={false} stroke="var(--grid)" />
+          <XAxis dataKey="date" {...AXIS} tickFormatter={fmtDate} minTickGap={40} />
+          <YAxis {...AXIS} width={56} domain={[lo - pad, hi + pad]} allowDataOverflow tickFormatter={inrCompact} />
+          <Tooltip
+            content={({ active, payload }) => {
+              if (!active || !payload?.length) return null;
+              const p = payload[0].payload as CapitalPoint;
+              return (
+                <Tip
+                  title={fmtDate(p.date)}
+                  rows={[["Capital", inrCompact(p.capital)], ...(p.move ? ([[p.move > 0 ? "Added" : "Withdrawn", inrSigned(p.move), cls(p.move)]] as [string, string, string?][]) : [])]}
+                />
+              );
+            }}
+          />
+          <Line
+            type="stepAfter"
+            dataKey="capital"
+            stroke="var(--series-1)"
+            strokeWidth={2}
+            isAnimationActive={false}
+            dot={(props: { cx?: number; cy?: number; payload?: CapitalPoint; index?: number }) => {
+              const m = props.payload?.move ?? 0;
+              if (!m || props.cx == null || props.cy == null) return <g key={props.index} />;
+              return <circle key={props.index} cx={props.cx} cy={props.cy} r={5} fill={m > 0 ? "var(--profit)" : "var(--loss)"} />;
+            }}
+          />
+        </ComposedChart>
+      </ResponsiveContainer>
+    </ZoomFrame>
   );
 }

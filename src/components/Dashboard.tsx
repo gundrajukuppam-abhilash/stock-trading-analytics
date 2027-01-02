@@ -13,7 +13,6 @@ import SignalsTab from "./SignalsTab";
 import AnalysisTab from "./AnalysisTab";
 import NiftyTab from "./NiftyTab";
 import TradesTab from "./TradesTab";
-import Upload from "./Upload";
 
 export interface Overview {
   profile: KiteProfile;
@@ -265,10 +264,17 @@ export default function Dashboard({
                 />
               )}
               {tab === "analysis" && (
-                <div className="stack">
-                  <Upload demo={demo} tradeCount={allTrades.length} onFiles={handleFiles} onClear={() => saveUploaded([])} />
-                  {loaded && <AnalysisTab trades={allTrades} />}
-                </div>
+                loaded && (
+                  <AnalysisTab
+                    trades={allTrades}
+                    userId={userId}
+                    demo={demo}
+                    margins={overview?.margins ?? null}
+                    onTradeFiles={handleFiles}
+                    onFetch={demo ? undefined : loadOverview}
+                    onClear={() => saveUploaded([])}
+                  />
+                )
               )}
               {tab === "account" &&
                 (overviewError ? (
@@ -441,7 +447,7 @@ const HEADS: Record<Tab, { kicker: string; title: string; sub: string }> = {
   nifty: { kicker: "Nifty analysis", title: "Nifty 50", sub: "What's moving the index right now, and today's trade setups" },
   signals: { kicker: "Signals", title: "Nifty 50 scan", sub: "Algo strategy on the index and all 50 stocks · calls are Buy CE or Buy PE only" },
   algo: { kicker: "Algo trading", title: "Auto-trade the channel strategy", sub: "Paper trade it live, backtest it, and tune the rules" },
-  analysis: { kicker: "P&L analysis", title: "How your trading is going", sub: "From your Zerodha trades and uploaded tradebooks" },
+  analysis: { kicker: "P&L", title: "Return on your capital", sub: "ROI on the money you actually used, from your Zerodha trades and uploads" },
   account: { kicker: "Account & positions", title: "Your Zerodha account", sub: "Live from Kite" },
   trades: { kicker: "Trade log", title: "Every closed trade", sub: "Matched buys and sells, with Zerodha charges" },
 };

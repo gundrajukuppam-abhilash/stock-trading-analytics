@@ -610,3 +610,47 @@ select { height: 36px; border: 1px solid var(--border-2); border-radius: 10px; b
 .phone-alerts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .plan-lines-toggle { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; margin-left: auto; }
 .plan-lines-toggle input { accent-color: var(--accent); width: 15px; height: 15px; margin: 0; }
+
+/* ---- P&L: ROI first ---- */
+.phone-only-inline { display: none; }
+@media (max-width: 700px) { .desk-only-inline { display: none; } .phone-only-inline { display: inline; } }
+.roi-data { display: flex; flex-wrap: wrap; gap: 10px 24px; align-items: center; padding: 14px 18px; }
+.roi-data-item { flex: 1 1 260px; color: var(--text-3); }
+.roi-data-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.roi-data > .small { flex-basis: 100%; }
+.roi-top { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 16px; }
+@media (max-width: 900px) { .roi-top { grid-template-columns: minmax(0, 1fr); } }
+.roi-hero { display: flex; flex-direction: column; gap: 16px; padding: 24px; }
+.roi-hero-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
+.roi-cap { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.roi-cap .chip { height: 32px; }
+.roi-big-row { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; }
+.roi-big { font-size: clamp(48px, 9vw, 72px); font-weight: 700; line-height: 1; letter-spacing: -0.03em; }
+.roi-net { font-size: 18px; }
+.roi-used-line { display: flex; justify-content: space-between; color: var(--text-3); }
+.roi-bar { height: 8px; background: var(--surface-2); border-radius: 4px; margin-top: 6px; overflow: hidden; }
+.roi-bar i { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
+.roi-bar.thin { height: 6px; margin: 6px 0; }
+.roi-mini, .roi-flow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.roi-flow { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+@media (max-width: 700px) { .roi-flow { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.roi-mini-box { background: var(--surface-2); border-radius: 12px; padding: 10px 12px; min-width: 0; }
+.roi-mini-val { font-size: 18px; font-weight: 600; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.roi-side { display: grid; gap: 16px; }
+@media (max-width: 900px) { .roi-side { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.roi-side-num { font-size: 32px; font-weight: 700; margin: 4px 0; }
+.roi-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 900px) { .roi-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.roi-moves { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 20px; margin-top: 16px; }
+@media (max-width: 900px) { .roi-moves { grid-template-columns: minmax(0, 1fr); } }
+.roi-move, .roi-trade { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--border); }
+.roi-x { background: none; border: 0; color: var(--text-2); cursor: pointer; font-size: 16px; min-width: 32px; min-height: 32px; }
+.roi-add { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.roi-months { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.roi-month { border-radius: 10px; padding: 10px 6px; text-align: center; display: flex; flex-direction: column; gap: 4px; color: #fff; }
+.roi-month strong { font-size: 16px; }
+.roi-strat { padding: 12px 0; border-top: 1px solid var(--border); }
+.roi-strat-top { display: flex; justify-content: space-between; align-items: baseline; }
+.roi-strat-top strong { font-size: 17px; }
+.roi-more summary { cursor: pointer; color: var(--accent-2); font-weight: 500; }
+@media (max-width: 700px) { .roi-mini { gap: 6px; } .roi-mini-box { padding: 8px; } .roi-mini-val { font-size: 15px; } .roi-hero { padding: 18px; } }
