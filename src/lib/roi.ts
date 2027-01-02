@@ -411,7 +411,15 @@ function toIsoDate(s: string): string | null {
  * Bank receipts are additions; bank payments (payouts) are withdrawals. Everything else
  * (trades, charges, settlements) is trading and is ignored here.
  */
-export function parseFundsStatement(rows: string[][]): { moves: CapitalMove[]; skipped: number } {
+/** Cash in the trading account at the end of a day, from the ledger (margin blocked added back). */
+export interface LedgerBalance {
+  date: string;
+  cash: number;
+}
+
+const prevDay = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) - 86400e3).toISOString().slice(0, 10);
+
+export function parseFundsStatement(rows: string[][]): { moves: CapitalMove[]; skipped: number; balances: LedgerBalance[] } {
   const hi = rows.findIndex((r) => r.some((c) => /posting_?date|^date$/i.test(c.trim().replace(/\s+/g, "_"))));
   if (hi < 0) throw new Error("This doesn't look like a Console funds statement (no posting date column)");
   const header = rows[hi].map((h) => h.trim().toLowerCase().replace(/\s+/g, "_"));
@@ -423,25 +431,41 @@ export function parseFundsStatement(rows: string[][]): { moves: CapitalMove[]; s
   const iCredit = col("credit");
   if (iDebit < 0 || iCredit < 0) throw new Error("This funds statement has no debit/credit columns");
 
+  const iBal = col("net_balance", "balance", "closing_balance");
   const moves: CapitalMove[] = [];
+  const byDay = new Map<string, number>();
+  let opening: number | null = null;
+  let blocked = 0; // margin blocked takes cash off the balance but it's still yours
   let skipped = 0;
   for (const r of rows.slice(hi + 1)) {
     const date = toIsoDate(r[iDate] ?? "");
+    const part = (r[iPart] ?? "").trim();
     if (!date) {
-      skipped++;
+      if (iBal >= 0 && /opening balance/i.test(part) && r[iBal]?.trim()) opening = num(r[iBal]);
+      if (!/(opening|closing) balance/i.test(part) && r.some((c) => c.trim())) skipped++;
       continue;
     }
     const type = (r[iType] ?? "").toLowerCase();
-    const part = (r[iPart] ?? "").trim();
     const p = part.toLowerCase();
     const credit = num(r[iCredit]);
     const debit = num(r[iDebit]);
+    if (/margin (blocked|reversed)/.test(p)) blocked += debit - credit;
+    if (iBal >= 0 && r[iBal]?.trim()) byDay.set(date, round2(num(r[iBal]) + blocked));
     const receipt = type.includes("bank receipt") || /funds? added|pay ?in|deposit/.test(p);
     const payment = type.includes("bank payment") || /payout|withdraw/.test(p);
     if (receipt && credit > 0) moves.push({ date, amount: credit, note: part || "Added" });
     else if (payment && debit > 0) moves.push({ date, amount: -debit, note: part || "Withdrawal" });
   }
-  return { moves, skipped };
+  const balances = [...byDay.entries()].map(([date, cash]) => ({ date, cash }));
+  if (opening !== null && balances.length) balances.unshift({ date: prevDay(balances[0].date), cash: round2(opening) });
+  return { moves, skipped, balances };
+}
+
+/** Newer uploads win for the same day. */
+export function mergeBalances(a: LedgerBalance[], b: LedgerBalance[]): LedgerBalance[] {
+  const m = new Map(a.map((x) => [x.date, x.cash]));
+  for (const x of b) m.set(x.date, x.cash);
+  return [...m.entries()].map(([date, cash]) => ({ date, cash })).sort((x, y) => x.date.localeCompare(y.date));
 }
 
 export function mergeMoves(a: CapitalMove[], b: CapitalMove[]): CapitalMove[] {
@@ -477,4 +501,43 @@ export function capitalFlow(now: number, moves: CapitalMove[], dailyPnl: { date:
     series.push({ date: d, capital: round2(cap), move });
   }
   return { start: round2(start), added: round2(added), withdrawn: round2(withdrawn), pnl: round2(pnl), now: round2(now), series };
+}
+
+/**
+ * Capital from the ledger: cash in the account each day, incl. margin blocked (after the
+ * ledger's last day, carried forward with moves and trade P&L). Pledged holdings aren't in
+ * the ledger; they're reported apart, at today's value (today's capital − today's cash).
+ */
+export function ledgerCapitalFlow(opts: {
+  balances: LedgerBalance[];
+  capitalToday: number;
+  today: string;
+  moves: CapitalMove[];
+  dailyPnl: { date: string; pnl: number }[];
+  from: string;
+  to: string;
+}): CapitalFlow & { pledged: number } {
+  const { balances, moves, dailyPnl, from, to, today } = opts;
+  const bal = [...balances].sort((a, b) => a.date.localeCompare(b.date));
+  const cashAt = (d: string) => {
+    let base = bal[0];
+    for (const b of bal) if (b.date <= d) base = b;
+    if (!base) return 0;
+    if (base.date >= d || base !== bal[bal.length - 1]) return base.cash;
+    const later = (x: { date: string }) => x.date > base.date && x.date <= d;
+    return base.cash + moves.filter(later).reduce((s, m) => s + m.amount, 0) + dailyPnl.filter(later).reduce((s, x) => s + x.pnl, 0);
+  };
+  const pledged = Math.max(0, opts.capitalToday - cashAt(today));
+  const capAt = (d: string) => round2(cashAt(d));
+
+  const inRange = moves.filter((m) => m.date >= from && m.date <= to);
+  const added = inRange.filter((m) => m.amount > 0).reduce((s, m) => s + m.amount, 0);
+  const withdrawn = -inRange.filter((m) => m.amount < 0).reduce((s, m) => s + m.amount, 0);
+  const pnlDays = dailyPnl.filter((d) => d.date >= from && d.date <= to);
+  const pnl = pnlDays.reduce((s, d) => s + d.pnl, 0);
+  const start = capAt(prevDay(from));
+  const dates = [...new Set([...bal.map((b) => b.date), ...inRange.map((m) => m.date), ...pnlDays.map((d) => d.date)])].filter((d) => d >= from && d <= to).sort();
+  const series = [{ date: from, capital: start, move: 0 }];
+  for (const d of dates) series.push({ date: d, capital: capAt(d), move: inRange.filter((m) => m.date === d).reduce((s, m) => s + m.amount, 0) });
+  return { start, added: round2(added), withdrawn: round2(withdrawn), pnl: round2(pnl), now: capAt(to), series, pledged: round2(pledged) };
 }

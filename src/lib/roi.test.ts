@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bookUsed, buildPositions, capitalFlow, openLegs, parseFundsStatement, parseOption, peakUsed, peakUsedBetween, roiReport } from "./roi";
+import { bookUsed, buildPositions, capitalFlow, ledgerCapitalFlow, openLegs, parseFundsStatement, parseOption, peakUsed, peakUsedBetween, roiReport } from "./roi";
 import type { RoundTrip } from "./types";
 
 const rt = (p: Partial<RoundTrip>): RoundTrip => ({
@@ -91,6 +91,36 @@ describe("funds statement", () => {
     ];
     const { moves } = parseFundsStatement(rows);
     expect(moves.map((m) => m.amount)).toEqual([50000, -40000]);
+  });
+
+  it("reads daily cash from the ledger, adding back margin blocked", () => {
+    const rows = [
+      ["Ledger for Equity"],
+      ["particulars", "posting_date", "cost_center", "voucher_type", "debit", "credit", "net_balance"],
+      ["Opening Balance", "", "", "", "", "", "100000"],
+      ["Net obligation for Equity F&O", "2026-06-02", "", "Book Voucher", "2000", "0", "98000"],
+      ["Span margin blocked for NSE F&O", "2026-06-02", "", "Delivery Voucher", "30000", "0", "68000"],
+      ["Span margin reversed for NSE F&O", "2026-06-03", "", "Delivery Voucher", "0", "30000", "98000"],
+      ["Funds auto-settled to the primary bank account", "2026-06-05", "", "Bank Payments", "98000", "0", "0"],
+      ["Funds added using UPI", "2026-06-06", "", "Bank Receipts", "0", "50000", "50000"],
+      ["Closing Balance", "", "", "", "", "", "50000"],
+    ];
+    const r = parseFundsStatement(rows);
+    expect(r.skipped).toBe(0);
+    expect(r.moves.map((m) => m.amount)).toEqual([-98000, 50000]);
+    expect(r.balances).toEqual([
+      { date: "2026-06-01", cash: 100000 },
+      { date: "2026-06-02", cash: 98000 },
+      { date: "2026-06-03", cash: 98000 },
+      { date: "2026-06-05", cash: 0 },
+      { date: "2026-06-06", cash: 50000 },
+    ]);
+    const f = ledgerCapitalFlow({ balances: r.balances, capitalToday: 450000, today: "2026-06-10", moves: r.moves, dailyPnl: [{ date: "2026-06-08", pnl: 1000 }], from: "2026-06-01", to: "2026-06-05" });
+    expect(f.start).toBe(100000);
+    expect(f.now).toBe(0);
+    expect(f.withdrawn).toBe(98000);
+    // Today's cash is the last balance plus later P&L; the rest of today's capital is pledged.
+    expect(f.pledged).toBe(450000 - 51000);
   });
 
   it("works back to the starting capital", () => {
