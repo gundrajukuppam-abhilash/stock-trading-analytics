@@ -610,16 +610,12 @@ function CapitalMoves({
         <h2>Capital moves</h2>
         <span className="muted small">Additions and withdrawals don&apos;t change ROI</span>
       </div>
-      <div className="roi-flow">
-        <Mini label="Started with" value={inr(flow.start)} />
-        <Mini label="Added" value={flow.added ? `+${inr(flow.added)}` : inr(0)} cls={flow.added ? "pos" : ""} />
-        <Mini label="Withdrawn" value={flow.withdrawn ? `−${inr(flow.withdrawn)}` : inr(0)} cls={flow.withdrawn ? "neg" : ""} />
-        {flow.settled ? <Mini label="Settled to bank by Zerodha" value={`−${inr(flow.settled)}`} sub="not added back yet" /> : null}
-        <Mini label="Trading P&L" value={inrSigned(flow.pnl)} cls={pnlClass(flow.pnl)} />
-        {flow.other && Math.abs(flow.other) >= 1 ? <Mini label="Fees & other" value={inrSigned(flow.other)} cls={pnlClass(flow.other)} sub="in the statement, not in trades" /> : null}
-        <Mini label={ended ? "Ended with" : "Capital now"} value={inr(flow.now)} />
-        {flow.pledged ? <Mini label="Pledged holdings (today)" value={inr(flow.pledged)} /> : null}
-      </div>
+      <FlowSum flow={flow} ended={ended} />
+      {flow.pledged ? (
+        <div className="roi-flow-apart">
+          <Mini label="Pledged holdings (today)" value={inr(flow.pledged)} sub="not part of the sum" />
+        </div>
+      ) : null}
       {flow.pledged ? (
         <p className="muted small roi-note">
           Cash from your funds statement&apos;s own balances. Pledged holdings aren&apos;t in it, so they&apos;re shown apart, at today&apos;s value.
@@ -760,8 +756,52 @@ function TradeList({ title, list, empty }: { title: string; list: Position[]; em
 
 const PREV_LABEL: Record<string, string> = { today: "Day before", week: "Last week", month: "Last month", fy: "Last FY" };
 
+/** Capital moves as a sum that adds up exactly in the rounded rupees shown. */
+function FlowSum({ flow, ended }: { flow: ReturnType<typeof capitalFlow>; ended: boolean }) {
+  const r = Math.round;
+  const rows: { label: string; sub?: string; v: number; show: boolean }[] = [
+    { label: "Added", v: r(flow.added), show: true },
+    { label: "Withdrawn", v: -r(flow.withdrawn), show: true },
+    { label: "Settlement difference", sub: "settled vs added back", v: r(flow.settleDiff), show: !!r(flow.settleDiff) },
+    { label: "Settled to bank by Zerodha", sub: "not added back yet", v: -r(flow.settled), show: !!r(flow.settled) },
+    { label: "Trading P&L", v: r(flow.pnl), show: true },
+  ];
+  const end = r(flow.now);
+  const start = r(flow.start);
+  // Whatever rounding (or, with a statement, fees not in trades) leaves goes in one line, so the sum is exact.
+  const rest = end - start - rows.reduce((s, x) => s + x.v, 0);
+  if (flow.other !== undefined) rows.push({ label: "Fees & other", sub: "in the statement, not in trades", v: rest, show: rest !== 0 });
+  const startShown = flow.other !== undefined ? start : start + rest;
+  const sign = (v: number) => (v > 0 ? "+" : v < 0 ? "−" : "");
+  return (
+    <div className="roi-sum" role="table" aria-label="Capital moves sum">
+      <div className="roi-sum-row" role="row">
+        <span>Started with</span>
+        <span className="num">{inr(startShown)}</span>
+      </div>
+      {rows
+        .filter((x) => x.show)
+        .map((x) => (
+          <div key={x.label} className="roi-sum-row" role="row">
+            <span>
+              {x.label} {x.sub ? <span className="muted small">· {x.sub}</span> : null}
+            </span>
+            <span className={`num ${pnlClass(x.v)}`}>
+              {sign(x.v)} {inr(Math.abs(x.v))}
+            </span>
+          </div>
+        ))}
+      <div className="roi-sum-row roi-sum-total" role="row">
+        <span>= {ended ? "Ended with" : "Capital now"}</span>
+        <span className="num">{inr(end)}</span>
+      </div>
+    </div>
+  );
+}
+
 function moveLabel(m: NettedMove) {
   if (m.kind === "settled") return "Settled to bank by Zerodha";
+  if (m.kind === "settleDiff") return "Settlement difference";
   if (m.parts?.length) return m.amount > 0 ? "Added (net)" : "Withdrawal (net)";
   return m.amount > 0 ? "Added" : "Withdrawal";
 }

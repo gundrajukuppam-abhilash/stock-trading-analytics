@@ -135,7 +135,7 @@ describe("funds statement", () => {
     ];
     const { list, hidden } = netCapitalMoves(moves);
     expect(list.map((m) => [m.date, m.kind, m.amount])).toEqual([
-      ["2026-06-05", "withdraw", -1000.5],
+      ["2026-06-05", "settleDiff", -1000.5],
       ["2026-06-10", "withdraw", -2000],
       ["2026-06-30", "settled", -9000],
     ]);
@@ -143,8 +143,8 @@ describe("funds statement", () => {
     // Netting never changes the total.
     expect(list.reduce((s, m) => s + m.amount, 0)).toBeCloseTo(moves.reduce((s, m) => s + m.amount, 0), 2);
     const f = capitalFlow(100000, moves, [], "2026-06-01", "2026-06-30");
-    expect([f.added, f.withdrawn, f.settled]).toEqual([0, 3000.5, 9000]);
-    expect(f.start - f.withdrawn - f.settled).toBeCloseTo(f.now, 2);
+    expect([f.added, f.withdrawn, f.settled, f.settleDiff]).toEqual([0, 2000, 9000, -1000.5]);
+    expect(f.start - f.withdrawn - f.settled + f.settleDiff).toBeCloseTo(f.now, 2);
   });
 
   it("works back to the starting capital", () => {
