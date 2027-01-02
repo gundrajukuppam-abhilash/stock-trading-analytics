@@ -7,7 +7,7 @@
 import { useEffect, useState } from "react";
 import { circled, type Level, SOURCES } from "@/lib/levels";
 import type { LiveView } from "@/lib/plan-live";
-import { DEFAULT_STRATEGY, planFor, type PlanCtx, spreadLevel, STRATEGIES, type StrategyId } from "@/lib/strategy-plans";
+import { DEFAULT_STRATEGY, PICK_LABEL, planFor, type PlanCtx, planLevel, STRATEGIES, type StrategyId } from "@/lib/strategy-plans";
 
 const STORE = "tl_strategy";
 const lv = (n: number) => Math.round(n).toLocaleString("en-IN");
@@ -100,7 +100,7 @@ export function LevelsPlan({
   const plan = planFor(strategy, ctx);
   const trades = live?.trades ?? plan.trades;
   const [tab, setTab] = useState<"levels" | "plan">("plan");
-  const atLevel = strategy === "spread" ? spreadLevel(ctx) : null;
+  const atLevel = planLevel(strategy, ctx);
   // Spot goes between the last resistance and the first support.
   const lastR = levels.filter((l) => l.price > ctx.spot).length - 1;
   const now = gap ? "OPEN" : "NOW";
@@ -125,7 +125,7 @@ export function LevelsPlan({
       </div>
       {tab === "levels" && (
         <>
-      <div className="muted small">Each level has 2+ signals within 15 pts. Tap one to sell a credit spread there.</div>
+      <div className="muted small">Each level has 2+ signals within 15 pts. Tap one to trade the picked strategy there.</div>
       {levels.length ? (
         <div className="lv-list">
           {lastR < 0 && (
@@ -141,7 +141,6 @@ export function LevelsPlan({
               spotAfter={i === lastR ? ctx.spot : undefined}
               onPick={() => {
                 onAt(l.n);
-                onStrategy("spread");
                 setTab("plan");
               }}
             />
@@ -184,16 +183,16 @@ export function LevelsPlan({
         ))}
       </div>
       <div className={`lv-fit small ${plan.fit.ok ? "pos" : "warn"}`}>{plan.fit.text}</div>
-      {atLevel && (
+      {levels.length > 0 && (
         <div className="lv-at">
-          <span className="muted small">Sell at</span>
+          <span className="muted small">{PICK_LABEL[strategy]}</span>
           {levels.map((l) => (
             <button
               key={l.n}
-              className={`lv-at-btn${l.n === atLevel.n ? " on" : ""}`}
+              className={`lv-at-btn${l.n === atLevel?.n ? " on" : ""}`}
               style={{ color: l.kind === "Resistance" ? "var(--loss)" : "var(--profit)" }}
               onClick={() => onAt(l.n)}
-              aria-label={`Sell at level ${l.n}, ${lv(l.price)}`}
+              aria-label={`${PICK_LABEL[strategy]} level ${l.n}, ${lv(l.price)}`}
               title={lv(l.price)}
             >
               {circled(l.n)}
