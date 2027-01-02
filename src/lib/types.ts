@@ -43,4 +43,6 @@ export interface OpenLot {
   quantity: number;
   price: number;
   time: string;
+  /** Order the lot came from (brokerage is charged per order, not per fill). */
+  orderId?: string;
 }
