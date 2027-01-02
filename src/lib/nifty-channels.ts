@@ -322,26 +322,47 @@ export function intradayChannel(bars: Bar15[], n = bars.length, f: Frame = NIFTY
 
 export const BROAD_DAYS = 20;
 
-/** The broad channels look back this many candles (20 sessions of 15-minute candles), on every frame. */
+/** The broad channels on Nifty 15-minute candles look back this many candles (20 sessions). */
 export const BROAD_CANDLES = BROAD_DAYS * PER_DAY;
 
-const broadRule = (n: number, dir: "rising" | "falling", f: Frame): SwingRule => {
-  const from = Math.max(0, n - BROAD_CANDLES);
+/**
+ * How far back the broad channels look on each timeframe, sized to what that chart shows by default, so the
+ * channel fits the candles on screen: 4 sessions of 5-min, 20 sessions of 15-min, 40 of 1-hour, about a year
+ * of daily and three years of weekly candles.
+ */
+export const BROAD_LOOKBACK: Record<FrameId, number> = { "5m": 300, "15m": BROAD_CANDLES, "1h": 280, "1d": 250, "1wk": 156 };
+
+const broadRule = (bars: Bar15[], n: number, dir: "rising" | "falling", f: Frame, look = BROAD_LOOKBACK[f.id]): SwingRule => {
+  const from = Math.max(0, n - look);
   const p = (v: number) => v * f.scale;
-  return { k: 10, from, anchorFrom: from, minGap: 50, minWidth: p(100), maxWidth: p(1500), brokenBy: p(30), dirs: [dir], touchTol: p(25) };
+  // Swing size and the gap between the two anchors grow with the lookback (10 and 50 candles at 15-min).
+  const k = Math.max(3, Math.round((10 * look) / BROAD_CANDLES));
+  const minGap = Math.max(10, Math.round((50 * look) / BROAD_CANDLES));
+  // No wider than 60% of the range in the window, so the channel hugs the candles rather than boxing them.
+  let hi = -Infinity;
+  let lo = Infinity;
+  for (let j = from; j < n; j++) {
+    hi = Math.max(hi, bars[j].high);
+    lo = Math.min(lo, bars[j].low);
+  }
+  return { k, from, anchorFrom: from, minGap, minWidth: p(100), maxWidth: Math.min(p(1500), f.id === "15m" ? Infinity : 0.6 * (hi - lo)), brokenBy: p(30), dirs: [dir], touchTol: p(25) };
 };
 
 /**
- * Rising channel over the last 20 sessions: the unbroken line through two swing lows (10 candles each
+ * Rising channel over the broad lookback (20 sessions on 15-min): the unbroken line through two swing lows (10 candles each
  * side, at least 2 sessions apart) that the most swing lows touch.
  */
 export function risingChannel(bars: Bar15[], n = bars.length, f: Frame = NIFTY_15M): Channel | null {
-  return swingChannel(bars, n, broadRule(n, "rising", f));
+  return broadChannel(bars, n, "rising", f);
+}
+
+function broadChannel(bars: Bar15[], n: number, dir: "rising" | "falling", f: Frame): Channel | null {
+  return swingChannel(bars, n, broadRule(bars, n, dir, f));
 }
 
 /** Falling channel over the last 20 sessions: the unbroken line through two swing highs that the most swing highs touch. */
 export function fallingChannel(bars: Bar15[], n = bars.length, f: Frame = NIFTY_15M): Channel | null {
-  return swingChannel(bars, n, broadRule(n, "falling", f));
+  return broadChannel(bars, n, "falling", f);
 }
 
 export interface ManualChannel {

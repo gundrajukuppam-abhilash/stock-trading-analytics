@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildLevels, priceAction, type LevelInputs } from "./levels";
+import { buildLevels, priceAction, swingMarks, type LevelInputs } from "./levels";
 import { planFor, type PlanCtx } from "./strategy-plans";
 import { volumeZones } from "./movers";
 
@@ -102,5 +102,22 @@ describe("plan sizing", () => {
     expect(planFor("spread", ctx).trades[0].size.lots).toBe(10);
     expect(planFor("spread", { ...ctx, funds: 30000 }).trades[0].size.lots).toBe(2);
     expect(planFor("spread", { ...ctx, funds: 5000 }).trades[0].size.lots).toBe(0);
+  });
+});
+
+describe("swingMarks", () => {
+  it("tags the last swings HH/HL in an uptrend and LH/LL in a downtrend", () => {
+    const wave = (dir: 1 | -1) =>
+      Array.from({ length: 60 }, (_, i) => {
+        const c = 100 + dir * i * 0.5 + 5 * Math.sin(i / 2);
+        return { day: String(i), time: "09:15", high: c + 1, low: c - 1, close: c };
+      });
+    const up = swingMarks(wave(1)).map((m) => m.label);
+    expect(up).toContain("HH");
+    expect(up).toContain("HL");
+    expect(up.every((l) => l === "HH" || l === "HL")).toBe(true);
+    const down = swingMarks(wave(-1)).map((m) => m.label);
+    expect(down.every((l) => l === "LH" || l === "LL")).toBe(true);
+    expect(priceAction(wave(-1))).toBe("lower highs and lower lows");
   });
 });

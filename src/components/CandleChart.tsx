@@ -401,12 +401,18 @@ export default function CandleChart({
 
         <g clipPath={`url(#${clipId})`}>
         {markers.map((m) => (
-          <g key={`${m.kind}${m.index}`}>
-            <circle cx={x(m.index)} cy={y(m.price) + (m.kind === "high" ? -9 : 9)} r={8} fill="var(--surface)" stroke="var(--text)" strokeWidth={1.5} />
-            <text x={x(m.index)} y={y(m.price) + (m.kind === "high" ? -9 : 9)} dy="0.34em" textAnchor="middle" fontSize={9} fontWeight={700} fill="var(--text)">
-              {m.label}
-            </text>
-          </g>
+          <text
+            key={`${m.kind}${m.index}`}
+            x={x(m.index)}
+            y={y(m.price) + (m.kind === "high" ? -7 : 7)}
+            dy={m.kind === "high" ? 0 : "0.7em"}
+            textAnchor="middle"
+            fontSize={10}
+            fontWeight={700}
+            fill={m.label === "HH" || m.label === "HL" ? "var(--profit)" : m.label === "LH" || m.label === "LL" ? "var(--loss)" : "var(--text)"}
+          >
+            {m.label}
+          </text>
         ))}
 
         {trades.map((t) => {
