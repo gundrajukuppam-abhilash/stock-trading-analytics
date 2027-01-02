@@ -15,13 +15,20 @@ export type Strategy = "Long CE" | "Long PE" | "Bull put spread" | "Bear call sp
 
 export const STRATEGY_ORDER: Strategy[] = ["Long CE", "Long PE", "Bull put spread", "Bear call spread", "Sold CE", "Sold PE", "Futures", "Stocks"];
 
-/** Rough SPAN + exposure margin as a share of notional, for sold options and futures. */
-const MARGIN_RATE = 0.12;
+/**
+ * Broker margin as a share of the sold strike's notional (span + exposure). Hedged index
+ * credit spreads typically need about 2.8% of notional, several times their max loss.
+ * An unhedged sold option or a future needs roughly 7%.
+ */
+const SPREAD_MARGIN_RATE = 0.028;
+const MARGIN_RATE = 0.07;
 /** Intraday (MIS) equity needs about a fifth of the trade value. */
 const MIS_RATE = 0.2;
 
 export interface OptionInfo {
   underlying: string;
+  /** YYMMM (monthly) or YYMDD (weekly); "" when unknown. */
+  expiry: string;
   strike: number;
   type: "CE" | "PE";
 }
@@ -30,14 +37,14 @@ export interface OptionInfo {
 export function parseOption(symbol: string): OptionInfo | null {
   const s = symbol.toUpperCase();
   const monthly = /^([A-Z&-]+?)(\d{2})([A-Z]{3})(\d+(?:\.\d+)?)(CE|PE)$/.exec(s);
-  if (monthly) return { underlying: monthly[1], strike: Number(monthly[4]), type: monthly[5] as "CE" | "PE" };
+  if (monthly) return { underlying: monthly[1], expiry: monthly[2] + monthly[3], strike: Number(monthly[4]), type: monthly[5] as "CE" | "PE" };
   const weekly = /^([A-Z&-]+?)(\d{2})([1-9OND])(\d{2})(\d+(?:\.\d+)?)(CE|PE)$/.exec(s);
-  if (weekly) return { underlying: weekly[1], strike: Number(weekly[5]), type: weekly[6] as "CE" | "PE" };
+  if (weekly) return { underlying: weekly[1], expiry: weekly[2] + weekly[3] + weekly[4], strike: Number(weekly[5]), type: weekly[6] as "CE" | "PE" };
   const loose = /^([A-Z&-]+).*?(CE|PE)$/.exec(s);
-  return loose ? { underlying: loose[1], strike: NaN, type: loose[2] as "CE" | "PE" } : null;
+  return loose ? { underlying: loose[1], expiry: "", strike: NaN, type: loose[2] as "CE" | "PE" } : null;
 }
 
-/** One trade as the trader thinks of it: a single round trip, or both legs of a spread. */
+/** One trade as the trader thinks of it: a single round trip, or all legs of a spread. */
 export interface Position {
   strategy: Strategy;
   label: string;
@@ -46,105 +53,148 @@ export interface Position {
   exitTime: string;
   netPnl: number;
   charges: number;
-  /** Capital this trade tied up, in rupees. */
+  /** Most capital this trade tied up at one time, in rupees. */
   used: number;
   /** netPnl ÷ used. */
   ret: number;
 }
 
-function usedFor(rt: RoundTrip): number {
-  const value = rt.entryPrice * rt.quantity;
-  if (rt.instrument === "OPTION") {
-    if (rt.direction === "LONG") return value;
-    const o = parseOption(rt.symbol);
-    const notional = o && Number.isFinite(o.strike) ? o.strike * rt.quantity : value * 20;
-    return notional * MARGIN_RATE;
+const t = (iso: string) => Date.parse(iso);
+const bookKey = (o: OptionInfo) => `${o.underlying}|${o.expiry}|${o.type}`;
+
+/**
+ * Capital tied up by a set of legs open at the same moment, the way a broker margins a book:
+ * a sold option with a bought option of the same underlying, expiry and type further out
+ * is a spread and needs spread margin (~2.8% of notional, at least its max loss); an unhedged
+ * sold option or a future needs ~7% of notional; a bought option needs its premium; stock its value.
+ */
+export function bookUsed(legs: RoundTrip[]): number {
+  let used = 0;
+  const books = new Map<string, { o: OptionInfo; rt: RoundTrip; qty: number }[]>();
+  for (const rt of legs) {
+    const value = rt.entryPrice * rt.quantity;
+    if (rt.instrument === "FUTURE") used += value * MARGIN_RATE;
+    else if (rt.instrument === "EQUITY") used += rt.intraday ? value * MIS_RATE : value;
+    else {
+      const o = parseOption(rt.symbol);
+      if (!o) {
+        used += rt.direction === "LONG" ? value : value * 20 * MARGIN_RATE;
+        continue;
+      }
+      const k = bookKey(o);
+      books.set(k, [...(books.get(k) ?? []), { o, rt, qty: rt.quantity }]);
+    }
   }
-  if (rt.instrument === "FUTURE") return value * MARGIN_RATE;
-  return rt.intraday ? value * MIS_RATE : value;
+  for (const legsOfBook of books.values()) {
+    const longs = legsOfBook.filter((l) => l.rt.direction === "LONG");
+    const shorts = legsOfBook.filter((l) => l.rt.direction === "SHORT");
+    for (const sh of shorts) {
+      // Any bought option of the same book covers the sold one. Further out = credit spread
+      // (max loss = width − credit); nearer the money = debit spread (max loss = net debit).
+      const cover = longs
+        .filter((l) => l.qty > 0 && Number.isFinite(l.o.strike) && Number.isFinite(sh.o.strike))
+        .sort((a, b) => Math.abs(a.o.strike - sh.o.strike) - Math.abs(b.o.strike - sh.o.strike));
+      for (const l of cover) {
+        if (sh.qty <= 0) break;
+        const q = Math.min(sh.qty, l.qty);
+        const credit = sh.rt.entryPrice - l.rt.entryPrice;
+        const further = sh.o.type === "PE" ? l.o.strike < sh.o.strike : l.o.strike > sh.o.strike;
+        used += further
+          ? Math.max(Math.abs(sh.o.strike - l.o.strike) - credit, sh.o.strike * SPREAD_MARGIN_RATE) * q
+          : Math.max(-credit, 0) * q;
+        sh.qty -= q;
+        l.qty -= q;
+      }
+      if (sh.qty > 0) used += (Number.isFinite(sh.o.strike) ? sh.o.strike : sh.rt.entryPrice * 20) * sh.qty * MARGIN_RATE;
+    }
+    for (const l of longs) used += l.rt.entryPrice * l.qty;
+  }
+  return used;
 }
 
-const within = (a: string, b: string, minutes: number) => Math.abs(Date.parse(a) - Date.parse(b)) <= minutes * 60_000;
+/** Most capital tied up at one time by these legs (margining the open book at each entry). */
+export function peakUsedLegs(legs: RoundTrip[]): number {
+  const times = [...new Set(legs.map((l) => t(l.entryTime)))].sort((a, b) => a - b);
+  let peak = 0;
+  for (const at of times) {
+    // Open at `at`: entered by then and not yet exited (a leg closed at the same instant has freed its money).
+    const open = legs.filter((l) => t(l.entryTime) <= at && t(l.exitTime) > at);
+    if (open.length) peak = Math.max(peak, bookUsed(open));
+  }
+  return round2(peak);
+}
 
-/** Pair each sold option with a bought hedge (same underlying and type, same day, same quantity) into a spread. */
+/**
+ * Group round trips into positions. Sold options that had a protective bought option of the
+ * same underlying, expiry and type open alongside them become one spread per underlying,
+ * expiry, type and entry day, with all its legs (partial fills and adjustments included).
+ */
 export function buildPositions(rts: RoundTrip[]): Position[] {
-  const out: Position[] = [];
-  const paired = new Set<RoundTrip>();
-  const longs = rts.filter((r) => r.instrument === "OPTION" && r.direction === "LONG");
+  const opt = new Map<RoundTrip, OptionInfo>();
+  for (const r of rts) {
+    if (r.instrument !== "OPTION") continue;
+    const o = parseOption(r.symbol);
+    if (o) opt.set(r, o);
+  }
+  const overlaps = (a: RoundTrip, b: RoundTrip) => t(a.entryTime) < t(b.exitTime) && t(b.entryTime) < t(a.exitTime);
+  const spreadOf = new Map<RoundTrip, string>();
+  for (const sh of rts) {
+    const so = opt.get(sh);
+    if (!so || sh.direction !== "SHORT") continue;
+    const hedges = rts.filter((l) => {
+      const lo = opt.get(l);
+      return (
+        !!lo &&
+        l.direction === "LONG" &&
+        bookKey(lo) === bookKey(so) &&
+        overlaps(l, sh) &&
+        (!Number.isFinite(so.strike) || !Number.isFinite(lo.strike) || (so.type === "PE" ? lo.strike < so.strike : lo.strike > so.strike))
+      );
+    });
+    if (!hedges.length) continue;
+    const key = `${bookKey(so)}|${istDate(sh.entryTime)}`;
+    spreadOf.set(sh, key);
+    for (const h of hedges) if (!spreadOf.has(h)) spreadOf.set(h, key);
+  }
 
-  for (const short of rts) {
-    if (short.instrument !== "OPTION" || short.direction !== "SHORT") continue;
-    const so = parseOption(short.symbol);
-    if (!so) continue;
-    const day = istDate(short.entryTime);
-    const hedge = longs
-      .filter((l) => {
-        if (paired.has(l) || l.quantity !== short.quantity || istDate(l.entryTime) !== day) return false;
-        const lo = parseOption(l.symbol);
-        return !!lo && lo.underlying === so.underlying && lo.type === so.type && l.symbol !== short.symbol && within(l.entryTime, short.entryTime, 60);
-      })
-      .sort((a, b) => Math.abs(Date.parse(a.entryTime) - Date.parse(short.entryTime)) - Math.abs(Date.parse(b.entryTime) - Date.parse(short.entryTime)))[0];
-    if (!hedge) continue;
-    paired.add(short);
-    paired.add(hedge);
-    const lo = parseOption(hedge.symbol)!;
-    const credit = (short.entryPrice - hedge.entryPrice) * short.quantity;
-    const width = Number.isFinite(so.strike) && Number.isFinite(lo.strike) ? Math.abs(so.strike - lo.strike) * short.quantity : NaN;
-    const used = Number.isFinite(width) && width - credit > 0 ? width - credit : short.entryPrice * short.quantity * 3;
-    const netPnl = round2(short.netPnl + hedge.netPnl);
-    const strategy: Strategy = so.type === "PE" ? "Bull put spread" : "Bear call spread";
+  const out: Position[] = [];
+  const groups = new Map<string, RoundTrip[]>();
+  for (const [r, k] of spreadOf) groups.set(k, [...(groups.get(k) ?? []), r]);
+  for (const legs of groups.values()) {
+    const o = opt.get(legs.find((l) => l.direction === "SHORT")!)!;
+    const shortsK = [...new Set(legs.filter((l) => l.direction === "SHORT").map((l) => opt.get(l)!.strike))];
+    const longsK = [...new Set(legs.filter((l) => l.direction === "LONG").map((l) => opt.get(l)!.strike))];
+    const used = peakUsedLegs(legs);
+    const netPnl = round2(legs.reduce((s, l) => s + l.netPnl, 0));
     out.push({
-      strategy,
-      label: `${so.underlying} ${so.strike}/${lo.strike} ${so.type}`,
-      legs: [short, hedge],
-      entryTime: short.entryTime < hedge.entryTime ? short.entryTime : hedge.entryTime,
-      exitTime: short.exitTime > hedge.exitTime ? short.exitTime : hedge.exitTime,
+      strategy: o.type === "PE" ? "Bull put spread" : "Bear call spread",
+      label: `${o.underlying} ${shortsK.join("/")}–${longsK.join("/")} ${o.type}`,
+      legs,
+      entryTime: legs.reduce((m, l) => (l.entryTime < m ? l.entryTime : m), legs[0].entryTime),
+      exitTime: legs.reduce((m, l) => (l.exitTime > m ? l.exitTime : m), legs[0].exitTime),
       netPnl,
-      charges: round2(short.charges + hedge.charges),
+      charges: round2(legs.reduce((s, l) => s + l.charges, 0)),
       used,
       ret: used > 0 ? netPnl / used : 0,
     });
   }
 
   for (const rt of rts) {
-    if (paired.has(rt)) continue;
+    if (spreadOf.has(rt)) continue;
     let strategy: Strategy;
     if (rt.instrument === "OPTION") {
-      const t = parseOption(rt.symbol)?.type ?? (rt.symbol.toUpperCase().endsWith("PE") ? "PE" : "CE");
-      strategy = rt.direction === "LONG" ? (t === "CE" ? "Long CE" : "Long PE") : t === "CE" ? "Sold CE" : "Sold PE";
+      const ty = opt.get(rt)?.type ?? (rt.symbol.toUpperCase().endsWith("PE") ? "PE" : "CE");
+      strategy = rt.direction === "LONG" ? (ty === "CE" ? "Long CE" : "Long PE") : ty === "CE" ? "Sold CE" : "Sold PE";
     } else strategy = rt.instrument === "FUTURE" ? "Futures" : "Stocks";
-    const used = usedFor(rt);
-    out.push({
-      strategy,
-      label: rt.symbol,
-      legs: [rt],
-      entryTime: rt.entryTime,
-      exitTime: rt.exitTime,
-      netPnl: rt.netPnl,
-      charges: rt.charges,
-      used,
-      ret: used > 0 ? rt.netPnl / used : 0,
-    });
+    const used = round2(bookUsed([rt]));
+    out.push({ strategy, label: rt.symbol, legs: [rt], entryTime: rt.entryTime, exitTime: rt.exitTime, netPnl: rt.netPnl, charges: rt.charges, used, ret: used > 0 ? rt.netPnl / used : 0 });
   }
   return out.sort((a, b) => a.exitTime.localeCompare(b.exitTime));
 }
 
-/** Most capital tied up at one time across these positions. */
+/** Most capital tied up at one time across these positions, margining all their open legs together. */
 export function peakUsed(ps: Position[]): number {
-  const ev: [number, number][] = [];
-  for (const p of ps) {
-    ev.push([Date.parse(p.entryTime), p.used]);
-    ev.push([Date.parse(p.exitTime), -p.used]);
-  }
-  // At the same instant, release before adding so back-to-back trades reuse the money.
-  ev.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  let cur = 0;
-  let peak = 0;
-  for (const [, d] of ev) {
-    cur += d;
-    peak = Math.max(peak, cur);
-  }
-  return round2(peak);
+  return peakUsedLegs(ps.flatMap((p) => p.legs));
 }
 
 export interface RoiWindow {
@@ -196,9 +246,68 @@ export interface RoiReport extends RoiWindow {
 
 const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
 
-export function roiReport(rts: RoundTrip[], niftyCloses: { date: string; close: number }[] = [], periodStart?: string): RoiReport {
-  const positions = buildPositions(rts);
+/** Exit time given to legs that are still open, so they count as open until now and beyond. */
+export const OPEN_EXIT = "9999-01-01T00:00:00.000Z";
+
+/** Still-open lots as legs (no P&L yet) for margining the book. */
+export function openLegs(lots: { symbol: string; segment: RoundTrip["segment"]; direction: "LONG" | "SHORT"; quantity: number; price: number; time: string }[]): RoundTrip[] {
+  return lots.map((l) => ({
+    symbol: l.symbol,
+    segment: l.segment,
+    instrument: l.segment === "EQ" ? "EQUITY" : /(CE|PE)$/i.test(l.symbol) ? "OPTION" : "FUTURE",
+    direction: l.direction,
+    quantity: l.quantity,
+    entryPrice: l.price,
+    exitPrice: l.price,
+    entryTime: l.time,
+    exitTime: OPEN_EXIT,
+    grossPnl: 0,
+    charges: 0,
+    netPnl: 0,
+    holdingDays: 0,
+    intraday: false,
+  }));
+}
+
+export interface RoiContext {
+  /** Every round trip (and still-open leg) in the account, so hedges that opened before or
+   *  closed after the period still count when margining the book inside it. */
+  allLegs?: RoundTrip[];
+  /** Period end, YYYY-MM-DD (IST), inclusive. */
+  periodEnd?: string;
+}
+
+/**
+ * Peak capital tied up between two IST dates (inclusive), margining every leg open at each
+ * moment, whenever it was opened or closed.
+ */
+export function peakUsedBetween(legs: RoundTrip[], from?: string, to?: string): number {
+  const lo = from ? t(`${from}T00:00:00+05:30`) : -Infinity;
+  const hi = to ? t(`${to}T23:59:59+05:30`) : Infinity;
+  const inWin = legs.filter((l) => t(l.entryTime) <= hi && t(l.exitTime) > lo);
+  const times = [...new Set(inWin.map((l) => Math.max(t(l.entryTime), lo)))].sort((a, b) => a - b);
+  let peak = 0;
+  for (const at of times) {
+    const open = inWin.filter((l) => t(l.entryTime) <= at && t(l.exitTime) > at);
+    if (open.length) peak = Math.max(peak, bookUsed(open));
+  }
+  return round2(peak);
+}
+
+export function roiReport(rts: RoundTrip[], niftyCloses: { date: string; close: number }[] = [], periodStart?: string, ctx: RoiContext = {}): RoiReport {
+  // Group spreads from all legs so a hedge closed after the period still pairs with its sold leg.
+  // A trade belongs to the period its last leg closed in.
+  const inPeriod = (p: Position) => {
+    if (p.legs.some((l) => l.exitTime >= OPEN_EXIT)) return false; // still open
+    const d = istDate(p.exitTime);
+    return (!periodStart || d >= periodStart) && (!ctx.periodEnd || d <= ctx.periodEnd);
+  };
+  const positions = ctx.allLegs ? buildPositions(ctx.allLegs).filter(inPeriod) : buildPositions(rts);
   const base = roiOf(positions);
+  if (ctx.allLegs) {
+    base.used = peakUsedBetween(ctx.allLegs, periodStart, ctx.periodEnd);
+    base.roi = base.used > 0 ? base.net / base.used : null;
+  }
   const wins = positions.filter((p) => p.netPnl > 0);
   const losses = positions.filter((p) => p.netPnl <= 0);
 

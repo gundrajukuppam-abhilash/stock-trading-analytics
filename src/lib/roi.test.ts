@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildPositions, capitalFlow, parseFundsStatement, parseOption, peakUsed, roiReport } from "./roi";
+import { bookUsed, buildPositions, capitalFlow, openLegs, parseFundsStatement, parseOption, peakUsed, peakUsedBetween, roiReport } from "./roi";
 import type { RoundTrip } from "./types";
 
 const rt = (p: Partial<RoundTrip>): RoundTrip => ({
@@ -22,8 +22,8 @@ const rt = (p: Partial<RoundTrip>): RoundTrip => ({
 
 describe("parseOption", () => {
   it("reads monthly and weekly symbols", () => {
-    expect(parseOption("NIFTY26JAN22500CE")).toEqual({ underlying: "NIFTY", strike: 22500, type: "CE" });
-    expect(parseOption("NIFTY2612222500PE")).toEqual({ underlying: "NIFTY", strike: 22500, type: "PE" });
+    expect(parseOption("NIFTY26JAN22500CE")).toEqual({ underlying: "NIFTY", expiry: "26JAN", strike: 22500, type: "CE" });
+    expect(parseOption("NIFTY2612222500PE")).toEqual({ underlying: "NIFTY", expiry: "26122", strike: 22500, type: "PE" });
   });
 });
 
@@ -51,8 +51,33 @@ describe("used capital and ROI", () => {
     const ps = buildPositions([short, hedge]);
     expect(ps).toHaveLength(1);
     expect(ps[0].strategy).toBe("Bull put spread");
-    expect(ps[0].used).toBe(200 * 65 - 60 * 65);
+    // Broker margin for a hedged spread is a share of the sold strike's value, not just the max loss.
+    expect(ps[0].used).toBe(Math.round(22500 * 65 * 0.028));
     expect(ps[0].netPnl).toBe(1300);
+  });
+
+  it("covers sold legs with bought legs across partial fills of the same book", () => {
+    const s1 = rt({ symbol: "NIFTY26JAN22500CE", direction: "SHORT", quantity: 130 });
+    const s2 = rt({ symbol: "NIFTY26JAN22550CE", direction: "SHORT", quantity: 65 });
+    const h = rt({ symbol: "NIFTY26JAN22700CE", quantity: 195, entryPrice: 30 });
+    const hedged = bookUsed([s1, s2, h]);
+    expect(hedged).toBeLessThan(0.03 * 22550 * 195);
+    // Without the hedge the same sold legs need naked margin.
+    expect(bookUsed([s1, s2])).toBeCloseTo(0.07 * (22500 * 130 + 22550 * 65));
+  });
+
+  it("counts a hedge bought before the period and closed after it", () => {
+    const hedge = rt({ symbol: "NIFTY26JAN22700CE", entryPrice: 30, entryTime: "2026-11-28T04:00:00Z", exitTime: "2026-12-03T06:00:00Z" });
+    const short = rt({ symbol: "NIFTY26JAN22500CE", direction: "SHORT", entryTime: "2026-12-01T04:00:00Z", exitTime: "2026-12-02T06:00:00Z" });
+    const used = peakUsedBetween([hedge, short], "2026-12-01", "2026-12-01");
+    expect(used).toBe(Math.round(22500 * 65 * 0.028));
+    const r = roiReport([short], [], "2026-12-01", { allLegs: [hedge, short], periodEnd: "2026-12-02" });
+    expect(r.positions).toHaveLength(0); // the spread closes on Dec 3
+  });
+
+  it("treats open lots as held until today", () => {
+    const legs = openLegs([{ symbol: "NIFTY26JAN22500CE", segment: "FO", direction: "LONG", quantity: 65, price: 100, time: "2026-12-01T04:00:00Z" }]);
+    expect(peakUsedBetween(legs, "2026-12-05", "2026-12-05")).toBe(6500);
   });
 });
 
