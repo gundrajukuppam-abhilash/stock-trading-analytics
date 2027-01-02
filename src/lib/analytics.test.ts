@@ -111,6 +111,33 @@ describe("estimateCharges", () => {
     const one = estimateCharges({ instrument: "OPTION", intraday: true, segment: "FO", buyValue: 13000, sellValue: 14300, brokerage: 40 });
     expect(a.roundTrips.reduce((s, r) => s + r.charges, 0)).toBeCloseTo(one, 1);
   });
+  it("uses the funds statement's actual charges for days it covers", () => {
+    const fill = (id: string, order: string, sym: string, side: "BUY" | "SELL", price: number, time: string) => ({ tradeId: id, orderId: order, symbol: sym, exchange: "NFO", segment: "FO" as const, side, quantity: 65, price, time, source: "upload" as const });
+    const trades = [
+      fill("1", "a", "NIFTY26JAN22500CE", "BUY", 100, "2026-12-01T04:00:00Z"),
+      fill("2", "b", "NIFTY26JAN22500CE", "SELL", 120, "2026-12-01T05:00:00Z"),
+      fill("3", "c", "NIFTY26JAN22600CE", "BUY", 80, "2026-12-02T04:00:00Z"),
+      fill("4", "d", "NIFTY26JAN22600CE", "SELL", 70, "2026-12-02T05:00:00Z"),
+    ];
+    // Made-up obligations: day 1 charges 61.50, day 2 charges 55.25. Day 3 has no ledger.
+    const ledger = new Map([
+      ["2026-12-01", 65 * 20 - 61.5],
+      ["2026-12-02", -65 * 10 - 55.25],
+    ]);
+    const a = analyze(trades, undefined, ledger);
+    expect(a.roundTrips[0].charges).toBeCloseTo(61.5, 2);
+    expect(a.roundTrips[1].charges).toBeCloseTo(55.25, 2);
+    expect(a.roundTrips[0].netPnl).toBeCloseTo(1300 - 61.5, 2);
+    // Without a ledger the estimate is used.
+    expect(analyze(trades).roundTrips[0].charges).not.toBeCloseTo(61.5, 2);
+  });
+  it("keeps the estimate when a day's obligation can't be right", () => {
+    const fill = (id: string, side: "BUY" | "SELL", price: number, time: string) => ({ tradeId: id, orderId: id, symbol: "NIFTY26JAN22500CE", exchange: "NFO", segment: "FO" as const, side, quantity: 65, price, time, source: "upload" as const });
+    const trades = [fill("1", "BUY", 100, "2026-12-01T04:00:00Z"), fill("2", "SELL", 120, "2026-12-01T05:00:00Z")];
+    const est = analyze(trades).roundTrips[0].charges;
+    // An obligation above sell − buy would mean negative charges: ignored.
+    expect(analyze(trades, undefined, new Map([["2026-12-01", 2000]])).roundTrips[0].charges).toBeCloseTo(est, 1);
+  });
   it("has zero brokerage on equity delivery (STT dominates)", () => {
     const c = estimateCharges({ instrument: "EQUITY", intraday: false, segment: "EQ", buyValue: 100000, sellValue: 100000 });
     expect(c).toBeGreaterThan(200); // 0.1% STT each side

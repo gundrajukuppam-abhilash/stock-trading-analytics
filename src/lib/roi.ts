@@ -419,7 +419,13 @@ export interface LedgerBalance {
 
 const prevDay = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) - 86400e3).toISOString().slice(0, 10);
 
-export function parseFundsStatement(rows: string[][]): { moves: CapitalMove[]; skipped: number; balances: LedgerBalance[] } {
+/** A day's "Net obligation for Equity F&O" (credit − debit): sell − buy value − actual charges. */
+export interface FoObligation {
+  date: string;
+  amount: number;
+}
+
+export function parseFundsStatement(rows: string[][]): { moves: CapitalMove[]; skipped: number; balances: LedgerBalance[]; obligations: FoObligation[] } {
   const hi = rows.findIndex((r) => r.some((c) => /posting_?date|^date$/i.test(c.trim().replace(/\s+/g, "_"))));
   if (hi < 0) throw new Error("This doesn't look like a Console funds statement (no posting date column)");
   const header = rows[hi].map((h) => h.trim().toLowerCase().replace(/\s+/g, "_"));
@@ -434,6 +440,7 @@ export function parseFundsStatement(rows: string[][]): { moves: CapitalMove[]; s
   const iBal = col("net_balance", "balance", "closing_balance");
   const moves: CapitalMove[] = [];
   const byDay = new Map<string, number>();
+  const fo = new Map<string, number>();
   let opening: number | null = null;
   let blocked = 0; // margin blocked takes cash off the balance but it's still yours
   let skipped = 0;
@@ -450,6 +457,7 @@ export function parseFundsStatement(rows: string[][]): { moves: CapitalMove[]; s
     const credit = num(r[iCredit]);
     const debit = num(r[iDebit]);
     if (/margin (blocked|reversed)/.test(p)) blocked += debit - credit;
+    if (/net obligation for equity f&o/.test(p)) fo.set(date, round2((fo.get(date) ?? 0) + credit - debit));
     if (iBal >= 0 && r[iBal]?.trim()) byDay.set(date, round2(num(r[iBal]) + blocked));
     const receipt = type.includes("bank receipt") || /funds? added|pay ?in|deposit/.test(p);
     const payment = type.includes("bank payment") || /payout|withdraw/.test(p);
@@ -458,7 +466,35 @@ export function parseFundsStatement(rows: string[][]): { moves: CapitalMove[]; s
   }
   const balances = [...byDay.entries()].map(([date, cash]) => ({ date, cash }));
   if (opening !== null && balances.length) balances.unshift({ date: prevDay(balances[0].date), cash: round2(opening) });
-  return { moves, skipped, balances };
+  const obligations = [...fo.entries()].map(([date, amount]) => ({ date, amount }));
+  return { moves, skipped, balances, obligations };
+}
+
+/** Newer uploads win for the same day. */
+export function mergeObligations(a: FoObligation[], b: FoObligation[]): FoObligation[] {
+  const m = new Map(a.map((x) => [x.date, x.amount]));
+  for (const x of b) m.set(x.date, x.amount);
+  return [...m.entries()].map(([date, amount]) => ({ date, amount })).sort((x, y) => x.date.localeCompare(y.date));
+}
+
+const foKey = (userId: string) => `tl_ledger_fo:${userId}`;
+
+/** Stored F&O obligations as the map analyze() takes, or undefined when none. */
+export function loadObligations(userId: string): Map<string, number> | undefined {
+  try {
+    const xs: FoObligation[] = JSON.parse(localStorage.getItem(foKey(userId)) ?? "[]");
+    return xs.length ? new Map(xs.map((x) => [x.date, x.amount])) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function saveObligations(userId: string, xs: FoObligation[]): void {
+  try {
+    localStorage.setItem(foKey(userId), JSON.stringify(xs));
+  } catch {
+    /* private mode */
+  }
 }
 
 /** Newer uploads win for the same day. */

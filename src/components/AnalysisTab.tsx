@@ -6,7 +6,7 @@ import { fmtDate, fmtMonth, inr, inrSigned, pct, pnlClass } from "@/lib/format";
 import { istDate } from "@/lib/instruments";
 import { SHEET_ACCEPT, readSheetFile } from "@/lib/read-sheet-file";
 import type { KiteMargins } from "@/lib/kite";
-import { type CapitalMove, type LedgerBalance, type NettedMove, type Position, capitalFlow, ledgerCapitalFlow, mergeBalances, mergeMoves, netCapitalMoves, openLegs, parseFundsStatement, peakUsedBetween, roiOf, roiReport } from "@/lib/roi";
+import { type CapitalMove, type FoObligation, loadObligations, mergeObligations, saveObligations, type LedgerBalance, type NettedMove, type Position, capitalFlow, ledgerCapitalFlow, mergeBalances, mergeMoves, netCapitalMoves, openLegs, parseFundsStatement, peakUsedBetween, roiOf, roiReport } from "@/lib/roi";
 import type { RoundTrip, Trade } from "@/lib/types";
 import { CapitalChart, GroupBars, RoiCurve, RoiDrawdown } from "./charts";
 import { useTraderSettings } from "./CallPlanCard";
@@ -110,14 +110,21 @@ export default function AnalysisTab({
     }
   };
 
-  const matched = useMemo(() => analyze(trades), [trades]);
+  // The funds statement's daily F&O obligations carry Zerodha's actual charges.
+  const [obligations, setObligations] = useState<FoObligation[]>([]);
+  useEffect(() => {
+    const m = loadObligations(userId);
+    setObligations(m ? [...m.entries()].map(([date, amount]) => ({ date, amount })) : []);
+  }, [userId]);
+  const foMap = useMemo(() => (obligations.length ? new Map(obligations.map((x) => [x.date, x.amount])) : undefined), [obligations]);
+  const matched = useMemo(() => analyze(trades, undefined, foMap), [trades, foMap]);
   const allRts = matched.roundTrips;
   const allLegs = useMemo(() => [...matched.roundTrips, ...openLegs(matched.openLots)], [matched]);
   const { from, to } = range;
   const today0 = todayIst();
   const rts = useMemo(() => allRts.filter((r) => istDate(r.exitTime) >= from && istDate(r.exitTime) <= to), [allRts, from, to]);
   const report = useMemo(() => roiReport(rts, nifty, from || undefined, { allLegs, periodEnd: to }), [rts, nifty, from, to, allLegs]);
-  const legacy = useMemo(() => analyze(trades, (r: RoundTrip) => istDate(r.exitTime) >= from && istDate(r.exitTime) <= to), [trades, from, to]);
+  const legacy = useMemo(() => analyze(trades, (r: RoundTrip) => istDate(r.exitTime) >= from && istDate(r.exitTime) <= to, foMap), [trades, from, to, foMap]);
 
   const positionsAll = useMemo(() => roiReport(allRts, [], undefined, { allLegs }).positions, [allRts, allLegs]);
   const windowRoi = (a: string, b: string) => {
@@ -177,14 +184,21 @@ export default function AnalysisTab({
   const handleFunds = async (files: File[]) => {
     let added: CapitalMove[] = [];
     let bals: LedgerBalance[] = [];
+    let fo: FoObligation[] = [];
     let skipped = 0;
     for (const f of files) {
       const r = parseFundsStatement(await readSheetFile(f));
       added = added.concat(r.moves);
       bals = mergeBalances(bals, r.balances);
+      fo = mergeObligations(fo, r.obligations);
       skipped += r.skipped;
     }
     if (bals.length) setBalances(mergeBalances(balances, bals));
+    if (fo.length) {
+      const all = mergeObligations(obligations, fo);
+      saveObligations(userId, all);
+      setObligations(all);
+    }
     if (added.length === 0) throw new Error("Upload failed: no deposits or withdrawals found. Use Console → Funds → Statement → Download CSV or XLSX.");
     const merged = mergeMoves(moves, added);
     setMoves(merged);
