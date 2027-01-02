@@ -272,6 +272,7 @@ export default function NiftyChannels({ funds = null, headless = false, onSummar
     // Drawing your own channels was removed from this page; old drawings are no longer shown.
     setDrawn([]);
     setTaps(null);
+    setSpreadAt(null);
   }, [symbol, tf]);
 
   const choose = (next: { symbol: string; tf: FrameId }) => {
@@ -911,6 +912,8 @@ export default function NiftyChannels({ funds = null, headless = false, onSummar
     const avgRange = bars.slice(-10).reduce((a, b) => a + b.high - b.low, 0) / Math.min(10, n);
     const prevBar = bars[n - 2];
     const sg = frame.id === "1wk" ? sigma?.week : sigma?.day;
+    // Weekly candles are dated by the week's start: plan for today (expiry and lean), not that date.
+    const nowDay = [istParts(nowSec()).day, last.day].sort()[1];
     const levels = buildLevels({
       spot: ltp,
       channels: items.map((it) => {
@@ -926,7 +929,7 @@ export default function NiftyChannels({ funds = null, headless = false, onSummar
       reach: avgRange * 2,
       prevWord: frame.id === "1wk" ? "Last week's" : "Yesterday's",
     });
-    frameCtx = { spot: ltp, lean: (leanOf ? leanOf(last.day).lean : "flat") as PlanCtx["lean"], levels, day: last.day, time: last.time || "15:30", vol, lotSize: sized.lotSize, candle15: avgRange / 4, adr: avgRange * 2, funds: funds ?? trader.capital, maxLots: trader.maxLots };
+    frameCtx = { spot: ltp, lean: (leanOf ? leanOf(nowDay).lean : "flat") as PlanCtx["lean"], levels, day: nowDay, time: last.time || "15:30", vol, lotSize: sized.lotSize, candle15: avgRange / 4, adr: avgRange * 2, funds: funds ?? trader.capital, maxLots: trader.maxLots, candle: frame.id === "1wk" ? "weekly" : "daily", at: spreadAt != null ? ([...levels].filter((l) => Math.abs(l.price - spreadAt) <= avgRange / 4).sort((a, b) => Math.abs(a.price - spreadAt) - Math.abs(b.price - spreadAt))[0]?.n ?? null) : null };
   }
   // Today's plan, live: follows the latest levels while waiting; fixed from the trigger until it exits.
   const live = planCtx && lvView === "today" && !sessionDone ? stepLive(liveRef.current, { day: last.day, strategy, fresh: planFor(strategy, planCtx).trades, today: todayBars, spot: ltp, lastTime: frame.last }) : null;
@@ -1201,6 +1204,20 @@ export default function NiftyChannels({ funds = null, headless = false, onSummar
                   }
                 : undefined
             }
+          />
+        )}
+        {frameCtx && (
+          <LevelsPlan
+            title={`${frame.id === "1wk" ? "Weekly" : "Daily"} · levels and strategy`}
+            read={[{ label: "Lean", value: frameCtx.lean, tone: frameCtx.lean === "positive" ? "pos" : frameCtx.lean === "negative" ? "neg" : undefined }]}
+            levels={frameCtx.levels}
+            ctx={frameCtx}
+            live={null}
+            strategy={strategy}
+            onStrategy={setStrategy}
+            onChart={planOnChart}
+            onToggleChart={setPlanOnChart}
+            onAt={(k) => setSpreadAt(frameCtx?.levels.find((l) => l.n === k)?.price ?? null)}
           />
         )}
         {cf && shownView === "today" && <TriggerList rows={trigRows} />}
