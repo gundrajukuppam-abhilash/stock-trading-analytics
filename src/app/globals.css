@@ -663,3 +663,31 @@ select { height: 36px; border: 1px solid var(--border-2); border-radius: 10px; b
 .plan-lines-toggle { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
 .chip.plan-chip { height: 30px; padding: 0 10px; font-size: 12px; }
 .roi-help { display: grid; gap: 4px; }
+
+/* Insights (formerly Trade log) */
+.ins h2 { margin: 0 0 6px; font-size: 15px; font-weight: 600; }
+.ins-h { display: flex; align-items: center; gap: 8px; }
+.ins-edge { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 12px 32px; align-items: center; }
+@media (max-width: 700px) { .ins-edge { grid-template-columns: minmax(0, 1fr); } }
+.ins-edge-line { font-size: 18px; font-weight: 600; margin-top: 4px; line-height: 1.35; }
+.ins-edge-bar { position: relative; height: 8px; background: var(--surface-2); border-radius: 4px; margin: 6px 0 8px; }
+.ins-edge-bar i { display: block; height: 100%; background: var(--profit); border-radius: 4px; }
+.ins-edge-bar b { position: absolute; top: -4px; width: 2px; height: 16px; background: var(--text); }
+.ins-three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.ins-groups { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 900px) { .ins-three, .ins-groups { grid-template-columns: minmax(0, 1fr); } }
+.ins-row { padding: 10px 0; border-top: 1px solid var(--border); }
+.ins-rules > .muted.small:first-of-type { margin-bottom: 6px; }
+.ins-rule { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.ins-t { font-size: 14px; font-weight: 500; margin-bottom: 3px; }
+.ins-save { font-size: 16px; font-weight: 600; flex-shrink: 0; }
+.ins-rules { border-color: rgba(139,124,255,.35); }
+.ins-bar-row { display: grid; grid-template-columns: 92px minmax(0, 1fr) 76px 38px; gap: 8px; align-items: center; padding: 7px 0; font-size: 13px; }
+.ins-k { color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ins-bar { position: relative; height: 10px; }
+.ins-bar::before { content: ""; position: absolute; left: 50%; top: -3px; width: 1px; height: 16px; background: var(--border-2); }
+.ins-bar i { position: absolute; top: 0; height: 10px; border-radius: 3px; }
+.ins-bar i.up { background: var(--profit); }
+.ins-bar i.down { background: var(--loss); }
+.ins-v, .ins-w { text-align: right; }
+.ins-all { display: flex; justify-content: space-between; align-items: center; color: var(--text); font: inherit; font-size: 14px; cursor: pointer; text-align: left; padding: 14px 18px; }
