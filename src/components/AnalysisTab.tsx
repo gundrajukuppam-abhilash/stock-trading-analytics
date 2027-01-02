@@ -571,6 +571,26 @@ function CapitalMoves({
   onRemove: (m: CapitalMove) => void;
 }) {
   const [adding, setAdding] = useState(false);
+  const [full, setFull] = useState(false);
+  const [fullH, setFullH] = useState(400);
+  useEffect(() => {
+    if (!full) return;
+    // Chart fills the screen below the header; follows rotation and the iPhone toolbar.
+    const size = () => setFullH(Math.max(200, (window.visualViewport?.height ?? window.innerHeight) - 110));
+    size();
+    window.addEventListener("resize", size);
+    window.visualViewport?.addEventListener("resize", size);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setFull(false);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", size);
+      window.visualViewport?.removeEventListener("resize", size);
+    };
+  }, [full]);
   const PAGE = 8;
   const pages = Math.max(1, Math.ceil(moves.length / PAGE));
   const [pageRaw, setPage] = useState(0);
@@ -598,7 +618,36 @@ function CapitalMoves({
         </p>
       ) : null}
       <div className="roi-moves">
-        <div style={{ minWidth: 0 }}>{flow.series.length > 1 ? <CapitalChart data={flow.series} /> : <div className="empty">No moves or trades in this period.</div>}</div>
+        <div style={{ minWidth: 0 }}>
+          {flow.series.length > 1 ? (
+            <>
+              <div className="roi-expand-row">
+                <button className="chip" onClick={() => setFull(true)} aria-label="Open capital chart full screen">
+                  ⤢ Full screen
+                </button>
+              </div>
+              <CapitalChart data={flow.series} />
+            </>
+          ) : (
+            <div className="empty">No moves or trades in this period.</div>
+          )}
+        </div>
+        {full && (
+          <div className="chart-full" role="dialog" aria-modal="true" aria-label="Capital chart">
+            <div className="chart-full-head">
+              <div>
+                <strong>Capital</strong>
+                <span className="muted small"> · {fmtDate(flow.series[0].date)} – {fmtDate(flow.series[flow.series.length - 1].date)}</span>
+              </div>
+              <button className="chip" onClick={() => setFull(false)} aria-label="Close full screen">
+                ✕ Close
+              </button>
+            </div>
+            <div className="chart-full-body">
+              <CapitalChart data={flow.series} height={fullH} />
+            </div>
+          </div>
+        )}
         <div>
           <div className="muted small">Moves{moves.length ? ` (${moves.length})` : ""}</div>
           {moves.length === 0 ? (

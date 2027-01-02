@@ -702,3 +702,8 @@ select { height: 36px; border: 1px solid var(--border-2); border-radius: 10px; b
 
 .roi-pager { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; }
 .roi-pager .chip:disabled { opacity: 0.4; }
+
+.roi-expand-row { display: flex; justify-content: flex-end; margin-bottom: 4px; }
+.chart-full { position: fixed; inset: 0; z-index: 1000; background: var(--bg, #0b0d12); display: flex; flex-direction: column; padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom)); height: 100dvh; }
+.chart-full-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 8px; }
+.chart-full-body { flex: 1; min-height: 0; }

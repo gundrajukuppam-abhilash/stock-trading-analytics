@@ -351,7 +351,7 @@ export interface CapitalPoint {
 }
 
 /** Account capital over time (step), with a dot on each addition / withdrawal. */
-export function CapitalChart({ data }: { data: CapitalPoint[] }) {
+export function CapitalChart({ data, height = 180 }: { data: CapitalPoint[]; height?: number }) {
   const z = useZoom(data.length);
   const view = z.slice(data);
   const vals = view.map((p) => p.capital);
@@ -359,7 +359,7 @@ export function CapitalChart({ data }: { data: CapitalPoint[] }) {
   const pad = (hi - lo) * 0.08 || Math.max(1000, hi * 0.05);
   return (
     <ZoomFrame zoom={z} vertical plotLeft={64} plotTop={8} plotBottom={24}>
-      <ResponsiveContainer width="100%" height={180}>
+      <ResponsiveContainer width="100%" height={height}>
         <ComposedChart data={view} margin={{ top: 8, right: 8, bottom: 0, left: 8 }}>
           <CartesianGrid vertical={false} stroke="var(--grid)" />
           <XAxis dataKey="date" {...AXIS} tickFormatter={fmtDate} minTickGap={40} />
