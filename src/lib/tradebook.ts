@@ -41,10 +41,24 @@ const SEGMENTS: Record<string, Segment> = { EQ: "EQ", FO: "FO", CDS: "CDS", COM:
  * price, trade_id, order_id, order_execution_time. Column order does not matter.
  */
 export function parseConsoleTradebook(text: string): { trades: Trade[]; skipped: number } {
-  const rows = parseCsv(text.replace(/^﻿/, ""));
-  if (rows.length === 0) throw new Error("The file is empty");
+  return parseTradebookRows(parseCsv(text.replace(/^\uFEFF/, "")));
+}
 
-  const header = rows[0].map((h) => h.trim().toLowerCase().replace(/\s+/g, "_"));
+const norm = (h: string) => h.trim().toLowerCase().replace(/[\s.]+/g, "_");
+
+/**
+ * Same as parseConsoleTradebook, from rows already split into cells (CSV or XLSX).
+ * Console's XLSX puts a few lines of account details above the header, so the header
+ * is the first row that has both "symbol" and "trade_type".
+ */
+export function parseTradebookRows(all: string[][]): { trades: Trade[]; skipped: number } {
+  if (all.length === 0) throw new Error("The file is empty");
+  const hi = all.slice(0, 40).findIndex((r) => {
+    const h = r.map(norm);
+    return h.includes("symbol") && h.includes("trade_type");
+  });
+  const rows = hi > 0 ? all.slice(hi) : all;
+  const header = rows[0].map(norm);
   const col = (name: string) => header.indexOf(name);
   const idx = {
     symbol: col("symbol"),
