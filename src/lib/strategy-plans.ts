@@ -43,6 +43,8 @@ export interface PlanCtx {
   /** Funds (₹) for sizing (Kite funds when logged in, else your capital setting) and your lot cap. */
   funds?: number;
   maxLots?: number;
+  /** The candle the entry and stop closes are on, e.g. "15m" (default), "daily", "weekly". */
+  candle?: string;
   /** Credit spread: the level (its number) to sell at; default the level nearest spot. */
   at?: number | null;
 }
@@ -120,6 +122,7 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
   const buf = buffer(c.candle15);
   const fit = fitOf(id, c.lean);
   const half = c.adr / 2;
+  const cl = c.candle ?? "15m";
   const out: Plan = { trades: [], fit, expiry };
   const [lotA, lotB] = SPREAD_LOTS;
 
@@ -173,7 +176,7 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
       legs: `Buy NIFTY ${up50(entry)} CE`,
       lines: [{ label: "Buy CE", price: entry, kind: "entry" }, { label: "SL", price: stop, kind: "stop" }, { label: "T1", price: t1, kind: "target" }, { label: "T2", price: t2, kind: "target" }],
       rows: four(lv(entry), at(t1), at(t2), lv(stop)),
-      note: `Dip to ${tag(L)}, then a green 15m close above ${lv(entry)}. Stop on a 15m close.`,
+      note: `Dip to ${tag(L)}, then a green ${cl} close above ${lv(entry)}. Stop on a ${cl} close.`,
       track: { side: "up", level: L.price, confirm: entry, stop, t1, t2 },
     });
   };
@@ -191,7 +194,7 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
       legs: `Buy NIFTY ${dn50(entry)} PE`,
       lines: [{ label: "Buy PE", price: entry, kind: "entry" }, { label: "SL", price: stop, kind: "stop" }, { label: "T1", price: t1, kind: "target" }, { label: "T2", price: t2, kind: "target" }],
       rows: four(lv(entry), at(t1), at(t2), lv(stop)),
-      note: `Rise to ${tag(L)}, then a red 15m close below ${lv(entry)}. Stop on a 15m close.`,
+      note: `Rise to ${tag(L)}, then a red ${cl} close below ${lv(entry)}. Stop on a ${cl} close.`,
       track: { side: "down", level: L.price, confirm: entry, stop, t1, t2 },
     });
   };
@@ -209,7 +212,7 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
       legs: `Sell NIFTY ${strike} CE`,
       lines: [{ label: `Sell ${strike} CE`, price: L.price, kind: "entry" }, { label: "SL", price: stop, kind: "stop" }, { label: "T1", price: t1, kind: "target" }, { label: "T2", price: t2, kind: "target" }],
       rows: four(at(L.price), at(t1), at(t2), lv(stop)),
-      note: `Rise to ${tag(L)}, then a red 15m close below it. Stop on a 15m close.`,
+      note: `Rise to ${tag(L)}, then a red ${cl} close below it. Stop on a ${cl} close.`,
       track: { side: "down", level: L.price, confirm: L.price, stop, t1, t2 },
     });
   };
@@ -227,7 +230,7 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
       legs: `Sell NIFTY ${strike} PE`,
       lines: [{ label: `Sell ${strike} PE`, price: L.price, kind: "entry" }, { label: "SL", price: stop, kind: "stop" }, { label: "T1", price: t1, kind: "target" }, { label: "T2", price: t2, kind: "target" }],
       rows: four(at(L.price), at(t1), at(t2), lv(stop)),
-      note: `Dip to ${tag(L)}, then a green 15m close above it. Stop on a 15m close.`,
+      note: `Dip to ${tag(L)}, then a green ${cl} close above it. Stop on a ${cl} close.`,
       track: { side: "up", level: L.price, confirm: L.price, stop, t1, t2 },
     });
   };
@@ -246,7 +249,7 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
       legs: `Sell ${sell} CE · Buy ${buy} CE`,
       lines: [{ label: "Bear call", price: L.price, kind: "entry" }, { label: "SL", price: stop, kind: "stop" }, ...(b1 ? [{ label: "T1", price: b1.price, kind: "target" as const }] : []), ...(b2 ? [{ label: "T2", price: b2.price, kind: "target" as const }] : [])],
       rows: four(at(L.price), b1 ? at(b1.price) : "—", b2 ? at(b2.price) : "—", lv(stop)),
-      note: `Rise to ${tag(L)}, then a red 15m close below it. Stop on a 15m close above ${lv(stop)}.`,
+      note: `Rise to ${tag(L)}, then a red ${cl} close below it. Stop on a ${cl} close above ${lv(stop)}.`,
       track: { side: "down", level: L.price, confirm: L.price, stop, t1: b1?.price ?? null, t2: b2?.price ?? null },
       extra: sellExtra(cr, spreadSize().lots),
     });
@@ -265,7 +268,7 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
       legs: `Sell ${sell} PE · Buy ${buy} PE`,
       lines: [{ label: "Bull put", price: L.price, kind: "entry" }, { label: "SL", price: stop, kind: "stop" }, ...(a1 ? [{ label: "T1", price: a1.price, kind: "target" as const }] : []), ...(a2 ? [{ label: "T2", price: a2.price, kind: "target" as const }] : [])],
       rows: four(at(L.price), a1 ? at(a1.price) : "—", a2 ? at(a2.price) : "—", lv(stop)),
-      note: `Dip to ${tag(L)}, then a green 15m close above it. Stop on a 15m close below ${lv(stop)}.`,
+      note: `Dip to ${tag(L)}, then a green ${cl} close above it. Stop on a ${cl} close below ${lv(stop)}.`,
       track: { side: "up", level: L.price, confirm: L.price, stop, t1: a1?.price ?? null, t2: a2?.price ?? null },
       extra: sellExtra(cr, spreadSize().lots),
     });
@@ -331,7 +334,7 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
         legs: `Sell ${ce} CE · Buy ${ce + SPREAD_WIDTH} CE · Sell ${pe} PE · Buy ${pe - SPREAD_WIDTH} PE`,
         lines: [{ label: "SL above", price: ce, kind: "stop" }, { label: "SL below", price: pe, kind: "stop" }],
         rows: four(`${lv(S.price)}–${lv(R.price)}`, k(SPREAD_BOOK[0]), k(SPREAD_BOOK[1]), `${lv(ce)} / ${lv(pe)}`),
-        note: `Enter after 09:45 while Nifty is between ${tag(S)} and ${tag(R)}. Targets are profit to book. Stop on a 15m close above ${lv(ce)} or below ${lv(pe)}.`,
+        note: `Enter after 09:45 while Nifty is between ${tag(S)} and ${tag(R)}. Targets are profit to book. Stop on a ${cl} close above ${lv(ce)} or below ${lv(pe)}.`,
         extra: sellExtra(cr, spreadSize().lots),
       });
       break;
