@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bookUsed, buildPositions, capitalFlow, ledgerCapitalFlow, netCapitalMoves, openLegs, parseFundsStatement, parseOption, peakUsed, peakUsedBetween, roiReport } from "./roi";
+import { bookUsed, buildPositions, capitalFlow, ledgerCapitalFlow, netCapitalMoves, openLegs, parseFundsStatement, parseOption, peakUsed, peakUsedBetween, roiReport, settlementRows } from "./roi";
 import type { RoundTrip } from "./types";
 
 const rt = (p: Partial<RoundTrip>): RoundTrip => ({
@@ -174,3 +174,18 @@ describe("funds statement", () => {
     expect(f.series[f.series.length - 1].capital).toBe(300000);
   });
 });
+
+describe("settlementRows", () => {
+  it("pairs each settlement with what came back", () => {
+    const rows = settlementRows([
+      { date: "2026-04-03", amount: -10500, note: "Funds auto-settled to the primary bank account" },
+      { date: "2026-04-04", amount: 10000, note: "Funds added using UPI" },
+      { date: "2026-07-03", amount: -5000, note: "Funds transferred back as part of quarterly settlement" },
+    ]);
+    expect(rows).toEqual([
+      { date: "2026-04-03", sent: 10500, back: 10000, backDates: ["2026-04-04"], diff: -500 },
+      { date: "2026-07-03", sent: 5000, back: 0, backDates: [], diff: -5000 },
+    ]);
+  });
+});
+
