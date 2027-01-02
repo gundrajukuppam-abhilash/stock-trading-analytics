@@ -89,7 +89,7 @@ export default function AnalysisTab({
   demo: boolean;
   margins: KiteMargins | null;
   onTradeFiles: (files: File[]) => Promise<string>;
-  onFetch?: () => Promise<void>;
+  onFetch?: () => Promise<{ ok: boolean; message: string }>;
   onClear: () => void;
 }) {
   const [period, setPeriod] = useState<Period>("fy");
@@ -126,7 +126,11 @@ export default function AnalysisTab({
     try {
       if (onFetch) {
         wantFetch.current = true;
-        await onFetch();
+        const r = await onFetch();
+        if (!r.ok) {
+          wantFetch.current = false;
+          setNote({ ok: false, text: r.message });
+        } else setNote({ ok: true, text: "Capital fetched from Zerodha." });
       } else if (zc) setStored({ amount: zc, source: "zerodha", at: new Date().toISOString() });
     } finally {
       setFetching(false);
@@ -202,7 +206,16 @@ export default function AnalysisTab({
         fetching={fetching}
         onTrades={(f) => run(() => onTradeFiles(f))}
         onFunds={(f) => run(() => handleFunds(f))}
-        onFetch={onFetch ? () => run(async () => (await onFetch(), "Fetched today's trades from Kite.")) : undefined}
+        onFetch={
+          onFetch
+            ? async () => {
+                setFetching(true);
+                const r = await onFetch();
+                setFetching(false);
+                setNote({ ok: r.ok, text: r.message });
+              }
+            : undefined
+        }
         onClear={() => {
           if (confirm("Remove all uploaded tradebooks and funds statements from this browser?")) {
             onClear();
@@ -442,7 +455,15 @@ function DataBar({
         )}
       </div>
       {note ? <div className={`small ${note.ok ? "muted" : "neg"}`}>{note.text}</div> : null}
-      <div className="muted small">Console → Reports → Tradebook (trades) and Console → Funds → Statement (funds), download CSV.</div>
+      <div className="muted small roi-help">
+        <div>
+          <strong>Tradebook:</strong> console.zerodha.com → Reports → Tradebook → pick segment (Equity / F&amp;O) and dates → View → Download CSV.
+        </div>
+        <div>
+          <strong>Funds statement:</strong> console.zerodha.com → Funds → Statement → Segment: Equity → pick dates → View → Download CSV. On the Kite app: profile
+          icon → Funds → View statement → dates → Search → Download CSV.
+        </div>
+      </div>
     </div>
   );
 }
