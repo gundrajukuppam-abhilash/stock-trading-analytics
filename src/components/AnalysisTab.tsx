@@ -455,7 +455,15 @@ function DataBar({
         )}
       </div>
       {note ? <div className={`small ${note.ok ? "muted" : "neg"}`}>{note.text}</div> : null}
-      <div className="muted small">Console → Reports → Tradebook (trades) and Console → Funds → Statement (funds), download CSV.</div>
+      <div className="muted small roi-help">
+        <div>
+          <strong>Tradebook:</strong> console.zerodha.com → Reports → Tradebook → pick segment (Equity / F&amp;O) and dates → View → Download CSV.
+        </div>
+        <div>
+          <strong>Funds statement:</strong> console.zerodha.com → Funds → Statement → Segment: Equity → pick dates → View → Download CSV. On the Kite app: profile
+          icon → Funds → View statement → dates → Search → Download CSV.
+        </div>
+      </div>
     </div>
   );
 }

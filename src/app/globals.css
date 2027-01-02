@@ -662,3 +662,4 @@ select { height: 36px; border: 1px solid var(--border-2); border-radius: 10px; b
 @media (max-width: 700px) { .roi-mini { gap: 6px; } .roi-mini-box { padding: 8px; } .roi-mini-val { font-size: 15px; } .roi-hero { padding: 18px; } }
 .plan-lines-toggle { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
 .chip.plan-chip { height: 30px; padding: 0 10px; font-size: 12px; }
+.roi-help { display: grid; gap: 4px; }
