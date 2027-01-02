@@ -1,4 +1,4 @@
-import { estimateCharges, round2 } from "./charges";
+import { estimateCharges, orderBrokerage, round2 } from "./charges";
 import { instrumentType, istDate } from "./instruments";
 import type { OpenLot, RoundTrip, Trade } from "./types";
 
@@ -16,6 +16,15 @@ export interface MatchResult {
 
 export function matchTrades(trades: Trade[]): MatchResult {
   const sorted = [...trades].sort((a, b) => a.time.localeCompare(b.time));
+  // Brokerage is per executed order: share each order's brokerage across its fills by quantity.
+  const orders: Orders = new Map();
+  for (const t of sorted) {
+    const k = orderKey(t);
+    const o = orders.get(k) ?? { qty: 0, value: 0 };
+    o.qty += t.quantity;
+    o.value += t.quantity * t.price;
+    orders.set(k, o);
+  }
   const lastDate = sorted.length ? istDate(sorted[sorted.length - 1].time) : "";
   const books = new Map<string, OpenLot[]>();
   const roundTrips: RoundTrip[] = [];
@@ -36,7 +45,7 @@ export function matchTrades(trades: Trade[]): MatchResult {
     while (remaining > 0 && lots.length && lots[0].direction === closing) {
       const lot = lots[0];
       const qty = Math.min(remaining, lot.quantity);
-      roundTrips.push(makeRoundTrip(lot, t, qty));
+      roundTrips.push(makeRoundTrip(lot, t, qty, orders));
       lot.quantity -= qty;
       remaining -= qty;
       if (lot.quantity === 0) lots.shift();
@@ -49,6 +58,7 @@ export function matchTrades(trades: Trade[]): MatchResult {
         quantity: remaining,
         price: t.price,
         time: t.time,
+        orderId: orderKey(t),
       });
     }
   }
@@ -69,7 +79,10 @@ function flushStaleShorts(lots: OpenLot[], today: string, out: OpenLot[]) {
   }
 }
 
-function makeRoundTrip(lot: OpenLot, exit: Trade, quantity: number): RoundTrip {
+type Orders = Map<string, { qty: number; value: number }>;
+const orderKey = (t: Trade) => `${t.symbol}|${t.orderId || t.tradeId || t.time}`;
+
+function makeRoundTrip(lot: OpenLot, exit: Trade, quantity: number, orders?: Orders): RoundTrip {
   const instrument = instrumentType(lot.symbol, lot.segment);
   const entryDate = istDate(lot.time);
   const exitDate = istDate(exit.time);
@@ -78,12 +91,20 @@ function makeRoundTrip(lot: OpenLot, exit: Trade, quantity: number): RoundTrip {
   const buyPrice = long ? lot.price : exit.price;
   const sellPrice = long ? exit.price : lot.price;
   const grossPnl = round2((sellPrice - buyPrice) * quantity);
+  const share = (key: string | undefined) => {
+    const o = key ? orders?.get(key) : undefined;
+    return o && o.qty > 0 ? (orderBrokerage({ instrument, intraday }, o.value) * quantity) / o.qty : undefined;
+  };
+  const entryB = share(lot.orderId);
+  const exitB = share(orderKey(exit));
   const charges = estimateCharges({
     instrument,
     intraday,
     segment: lot.segment,
     buyValue: buyPrice * quantity,
     sellValue: sellPrice * quantity,
+    brokerage: entryB !== undefined && exitB !== undefined ? entryB + exitB : undefined,
+    date: long ? exitDate : entryDate, // STT is on the sell leg
   });
   return {
     symbol: lot.symbol,

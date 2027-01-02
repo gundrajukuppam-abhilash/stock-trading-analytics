@@ -95,8 +95,21 @@ describe("matchTrades", () => {
 describe("estimateCharges", () => {
   it("charges options a flat ₹20 per leg plus levies", () => {
     const c = estimateCharges({ instrument: "OPTION", intraday: true, segment: "FO", buyValue: 5000, sellValue: 6000 });
-    expect(c).toBeGreaterThan(40);
-    expect(c).toBeLessThan(60);
+    expect(c).toBeCloseTo(60.91, 1); // ₹40 brokerage + 0.15% STT on the sell + levies + GST
+    // Before 1 Apr 2026, STT on sold options was 0.1%.
+    const old = estimateCharges({ instrument: "OPTION", intraday: true, segment: "FO", buyValue: 5000, sellValue: 6000, date: "2026-03-31" });
+    expect(c - old).toBeCloseTo(3, 5);
+  });
+  it("charges brokerage once per order, not per fill", () => {
+    const fill = (id: string, side: "BUY" | "SELL", qty: number, price: number, time: string) => ({ tradeId: id, orderId: side === "BUY" ? "o1" : "o2", symbol: "NIFTY26JAN22500CE", exchange: "NFO", segment: "FO" as const, side, quantity: qty, price, time, source: "upload" as const });
+    const a = analyze([
+      fill("1", "BUY", 65, 100, "2026-12-01T04:00:00Z"),
+      fill("2", "BUY", 65, 100, "2026-12-01T04:00:01Z"),
+      fill("3", "SELL", 130, 110, "2026-12-01T05:00:00Z"),
+    ]);
+    expect(a.roundTrips).toHaveLength(2);
+    const one = estimateCharges({ instrument: "OPTION", intraday: true, segment: "FO", buyValue: 13000, sellValue: 14300, brokerage: 40 });
+    expect(a.roundTrips.reduce((s, r) => s + r.charges, 0)).toBeCloseTo(one, 1);
   });
   it("has zero brokerage on equity delivery (STT dominates)", () => {
     const c = estimateCharges({ instrument: "EQUITY", intraday: false, segment: "EQ", buyValue: 100000, sellValue: 100000 });
