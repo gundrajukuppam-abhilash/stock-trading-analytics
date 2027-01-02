@@ -477,7 +477,7 @@ export function mergeMoves(a: CapitalMove[], b: CapitalMove[]): CapitalMove[] {
 /** A line in the Capital moves list after netting out Zerodha's own settlements. */
 export interface NettedMove extends CapitalMove {
   /** "settled": Zerodha sent cash to the bank and it hasn't come back (yet). */
-  kind: "add" | "withdraw" | "settled";
+  kind: "add" | "withdraw" | "settled" | "settleDiff";
   /** The statement rows this line stands for, when it nets several. */
   parts?: CapitalMove[];
 }
@@ -497,11 +497,11 @@ export function netCapitalMoves(moves: CapitalMove[]): { list: NettedMove[]; hid
   const list: NettedMove[] = [];
   const hidden: CapitalMove[] = [];
   const isSettlement = (m: CapitalMove) => m.amount < 0 && SETTLEMENT.test(m.note);
-  const net = (parts: CapitalMove[], note: string) => {
+  const net = (parts: CapitalMove[], note: string, settlement = false) => {
     parts.forEach((x) => used.add(x));
     hidden.push(...parts);
     const amount = round2(parts.reduce((s, x) => s + x.amount, 0));
-    if (Math.abs(amount) >= 1) list.push({ date: parts[0].date, amount, note, kind: amount > 0 ? "add" : "withdraw", parts });
+    if (Math.abs(amount) >= 1) list.push({ date: parts[0].date, amount, note, kind: settlement ? "settleDiff" : amount > 0 ? "add" : "withdraw", parts });
   };
   for (const m of sorted) {
     if (!isSettlement(m) || used.has(m)) continue;
@@ -515,7 +515,7 @@ export function netCapitalMoves(moves: CapitalMove[]): { list: NettedMove[]; hid
         sum += a.amount;
       }
     }
-    if (back.length && sum >= out * 0.8 && sum <= out * 1.05) net([m, ...back], "Zerodha settlement, added back");
+    if (back.length && sum >= out * 0.8 && sum <= out * 1.05) net([m, ...back], "Zerodha settlement, added back", true);
     else {
       used.add(m);
       list.push({ ...m, kind: "settled" });
@@ -536,7 +536,9 @@ const moveTotals = (moves: CapitalMove[]) => {
   const added = list.filter((m) => m.kind === "add").reduce((s, m) => s + m.amount, 0);
   const withdrawn = -list.filter((m) => m.kind === "withdraw").reduce((s, m) => s + m.amount, 0);
   const settled = -list.filter((m) => m.kind === "settled").reduce((s, m) => s + m.amount, 0);
-  return { added, withdrawn, settled };
+  // Settled to the bank minus what was added back (negative = less came back).
+  const settleDiff = list.filter((m) => m.kind === "settleDiff").reduce((s, m) => s + m.amount, 0);
+  return { added, withdrawn, settled, settleDiff };
 };
 
 export interface CapitalFlow {
@@ -545,6 +547,8 @@ export interface CapitalFlow {
   withdrawn: number;
   /** Zerodha settlements sent to the bank and not added back (in the period). */
   settled: number;
+  /** Settlements added back, less what was settled (negative = less came back). */
+  settleDiff: number;
   pnl: number;
   now: number;
   /** Ledger only: fees and small differences not in trade P&L, so the cards add up. */
@@ -556,10 +560,10 @@ export interface CapitalFlow {
 /** Work backwards from capital now: start = now − added + withdrawn − P&L. */
 export function capitalFlow(now: number, moves: CapitalMove[], dailyPnl: { date: string; pnl: number }[], from: string, to: string): CapitalFlow {
   const inRange = moves.filter((m) => m.date >= from && m.date <= to);
-  const { added, withdrawn, settled } = moveTotals(inRange);
+  const { added, withdrawn, settled, settleDiff } = moveTotals(inRange);
   const pnlDays = dailyPnl.filter((d) => d.date >= from && d.date <= to);
   const pnl = pnlDays.reduce((s, d) => s + d.pnl, 0);
-  const start = now - added + withdrawn + settled - pnl;
+  const start = now - added + withdrawn + settled - settleDiff - pnl;
   const dates = [...new Set([...inRange.map((m) => m.date), ...pnlDays.map((d) => d.date)])].sort();
   let cap = start;
   const series = [{ date: from, capital: round2(start), move: 0 }];
@@ -568,7 +572,7 @@ export function capitalFlow(now: number, moves: CapitalMove[], dailyPnl: { date:
     cap += move + pnlDays.filter((x) => x.date === d).reduce((s, x) => s + x.pnl, 0);
     series.push({ date: d, capital: round2(cap), move });
   }
-  return { start: round2(start), added: round2(added), withdrawn: round2(withdrawn), settled: round2(settled), pnl: round2(pnl), now: round2(now), series };
+  return { start: round2(start), added: round2(added), withdrawn: round2(withdrawn), settled: round2(settled), settleDiff: round2(settleDiff), pnl: round2(pnl), now: round2(now), series };
 }
 
 /**
@@ -599,7 +603,7 @@ export function ledgerCapitalFlow(opts: {
   const capAt = (d: string) => round2(cashAt(d));
 
   const inRange = moves.filter((m) => m.date >= from && m.date <= to);
-  const { added, withdrawn, settled } = moveTotals(inRange);
+  const { added, withdrawn, settled, settleDiff } = moveTotals(inRange);
   const pnlDays = dailyPnl.filter((d) => d.date >= from && d.date <= to);
   const pnl = pnlDays.reduce((s, d) => s + d.pnl, 0);
   const start = capAt(prevDay(from));
@@ -607,6 +611,6 @@ export function ledgerCapitalFlow(opts: {
   const series = [{ date: from, capital: start, move: 0 }];
   for (const d of dates) series.push({ date: d, capital: capAt(d), move: inRange.filter((m) => m.date === d).reduce((s, m) => s + m.amount, 0) });
   const now = capAt(to);
-  const other = round2(now - (start + added - withdrawn - settled + pnl));
-  return { start, added: round2(added), withdrawn: round2(withdrawn), settled: round2(settled), pnl: round2(pnl), now, series, pledged: round2(pledged), other };
+  const other = round2(now - (start + added - withdrawn - settled + settleDiff + pnl));
+  return { start, added: round2(added), withdrawn: round2(withdrawn), settled: round2(settled), settleDiff: round2(settleDiff), pnl: round2(pnl), now, series, pledged: round2(pledged), other };
 }

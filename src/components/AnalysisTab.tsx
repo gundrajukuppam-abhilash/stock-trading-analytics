@@ -614,6 +614,7 @@ function CapitalMoves({
         <Mini label="Started with" value={inr(flow.start)} />
         <Mini label="Added" value={flow.added ? `+${inr(flow.added)}` : inr(0)} cls={flow.added ? "pos" : ""} />
         <Mini label="Withdrawn" value={flow.withdrawn ? `−${inr(flow.withdrawn)}` : inr(0)} cls={flow.withdrawn ? "neg" : ""} />
+        {flow.settleDiff ? <Mini label="Settlement difference" value={inrSigned(flow.settleDiff)} cls={pnlClass(flow.settleDiff)} sub="settled vs added back" /> : null}
         {flow.settled ? <Mini label="Settled to bank by Zerodha" value={`−${inr(flow.settled)}`} sub="not added back yet" /> : null}
         <Mini label="Trading P&L" value={inrSigned(flow.pnl)} cls={pnlClass(flow.pnl)} />
         {flow.other && Math.abs(flow.other) >= 1 ? <Mini label="Fees & other" value={inrSigned(flow.other)} cls={pnlClass(flow.other)} sub="in the statement, not in trades" /> : null}
@@ -762,6 +763,7 @@ const PREV_LABEL: Record<string, string> = { today: "Day before", week: "Last we
 
 function moveLabel(m: NettedMove) {
   if (m.kind === "settled") return "Settled to bank by Zerodha";
+  if (m.kind === "settleDiff") return "Settlement difference";
   if (m.parts?.length) return m.amount > 0 ? "Added (net)" : "Withdrawal (net)";
   return m.amount > 0 ? "Added" : "Withdrawal";
 }
