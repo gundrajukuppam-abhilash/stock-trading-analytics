@@ -45,7 +45,7 @@ import { spreadFor } from "@/lib/nifty-spread";
 import { buildLevels, circled, type Level as KeyLevel, PRICE_ACTION_CANDLES, priceAction, swingMarks } from "@/lib/levels";
 import { LevelsPlan, type ReadItem, useStrategy } from "./LevelsPlan";
 import { type LiveRec, type LiveView, stepLive } from "@/lib/plan-live";
-import { planFor, type PlanCtx, spreadLevel, STRATEGIES } from "@/lib/strategy-plans";
+import { planFor, type PlanCtx, planLevel, STRATEGIES } from "@/lib/strategy-plans";
 import CandleChart, { type ChannelDraw } from "./CandleChart";
 import Info from "./Info";
 import { blocks as cfBlocks, confirmations, FAMILY, type Level, levelTriggers, mergeLevels, nextLevel, trimTargets, verdict, type Verdict, type Check as CfCheck, type Family } from "@/lib/confirm";
@@ -934,7 +934,7 @@ export default function NiftyChannels({ funds = null, headless = false, onSummar
   const lineFrom = lvView === "tomorrow" ? nextX : n - start + (formingBar ? 1 : 0);
   const KIND_COLOR = { entry: "var(--accent)", stop: "var(--loss)", target: "var(--profit)" } as const;
   // Chart stays clean: only the selected level (the one the plan sells / trades at), and the plan's own lines once tapped.
-  const selLevel = planCtx ? spreadLevel(planCtx) : null;
+  const selLevel = planCtx ? planLevel(strategy, planCtx) : null;
   const tagOf = (price: number) => (frameCtx?.levels ?? keyLevels).find((k) => Math.abs(k.price - price) <= 1);
   const stratLines =
     (planCtx || frameCtx) && planOnChart

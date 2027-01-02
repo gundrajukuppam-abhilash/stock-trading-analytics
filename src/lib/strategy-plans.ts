@@ -159,12 +159,13 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
     `Book ${k(SPREAD_BOOK[0])}–${k(SPREAD_BOOK[1])} · max stop ${k(SPREAD_STOP)}` +
     (cr != null && c.lotSize > 0 && lots > 0 ? ` · credit ≈ ${cr.toFixed(0)} pts (${rs(cr * c.lotSize * lots)} at ${lots} lots)` : cr != null ? ` · credit ≈ ${cr.toFixed(0)} pts` : "");
 
-  const buyCe = () => {
-    if (!s1) return;
-    const entry = s1.price + 5;
-    const stop = s1.price - buf;
-    const t1 = r1?.price ?? entry + (entry - stop) * 1.5;
-    const t2 = Math.max(t1, Math.min(r2?.price ?? t1, entry + half));
+  const buyCe = (L: Level | null = s1) => {
+    if (!L) return;
+    const [u1, u2] = above(L.price);
+    const entry = L.price + 5;
+    const stop = L.price - buf;
+    const t1 = u1?.price ?? entry + (entry - stop) * 1.5;
+    const t2 = Math.max(t1, Math.min(u2?.price ?? t1, entry + half));
     out.trades.push({
       title: "BUY CE",
       size: riskSize("CE", entry, up50(entry), entry - stop),
@@ -172,16 +173,17 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
       legs: `Buy NIFTY ${up50(entry)} CE`,
       lines: [{ label: "Buy CE", price: entry, kind: "entry" }, { label: "SL", price: stop, kind: "stop" }, { label: "T1", price: t1, kind: "target" }, { label: "T2", price: t2, kind: "target" }],
       rows: four(lv(entry), at(t1), at(t2), lv(stop)),
-      note: `Dip to ${tag(s1)}, then a green 15m close above ${lv(entry)}. Stop on a 15m close.`,
-      track: { side: "up", level: s1.price, confirm: entry, stop, t1, t2 },
+      note: `Dip to ${tag(L)}, then a green 15m close above ${lv(entry)}. Stop on a 15m close.`,
+      track: { side: "up", level: L.price, confirm: entry, stop, t1, t2 },
     });
   };
-  const buyPe = () => {
-    if (!r1) return;
-    const entry = r1.price - 5;
-    const stop = r1.price + buf;
-    const t1 = s1?.price ?? entry - (stop - entry) * 1.5;
-    const t2 = Math.min(t1, Math.max(s2?.price ?? t1, entry - half));
+  const buyPe = (L: Level | null = r1) => {
+    if (!L) return;
+    const [d1, d2] = below(L.price);
+    const entry = L.price - 5;
+    const stop = L.price + buf;
+    const t1 = d1?.price ?? entry - (stop - entry) * 1.5;
+    const t2 = Math.min(t1, Math.max(d2?.price ?? t1, entry - half));
     out.trades.push({
       title: "BUY PE",
       size: riskSize("PE", entry, dn50(entry), stop - entry),
@@ -189,44 +191,44 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
       legs: `Buy NIFTY ${dn50(entry)} PE`,
       lines: [{ label: "Buy PE", price: entry, kind: "entry" }, { label: "SL", price: stop, kind: "stop" }, { label: "T1", price: t1, kind: "target" }, { label: "T2", price: t2, kind: "target" }],
       rows: four(lv(entry), at(t1), at(t2), lv(stop)),
-      note: `Rise to ${tag(r1)}, then a red 15m close below ${lv(entry)}. Stop on a 15m close.`,
-      track: { side: "down", level: r1.price, confirm: entry, stop, t1, t2 },
+      note: `Rise to ${tag(L)}, then a red 15m close below ${lv(entry)}. Stop on a 15m close.`,
+      track: { side: "down", level: L.price, confirm: entry, stop, t1, t2 },
     });
   };
-  const sellCe = () => {
-    if (!r1) return;
-    const stop = r1.price + buf;
+  const sellCe = (L: Level | null = r1) => {
+    if (!L) return;
+    const stop = L.price + buf;
     const strike = up50(stop);
-    const [b1, b2] = below(r1.price);
-    const t1 = Math.max(b1?.price ?? r1.price - half / 2, r1.price - half);
-    const t2 = Math.min(t1, Math.max(b2?.price ?? t1, r1.price - half));
+    const [b1, b2] = below(L.price);
+    const t1 = Math.max(b1?.price ?? L.price - half / 2, L.price - half);
+    const t2 = Math.min(t1, Math.max(b2?.price ?? t1, L.price - half));
     out.trades.push({
       title: "SELL CE",
-      size: riskSize("CE", r1.price, strike, stop - r1.price),
+      size: riskSize("CE", L.price, strike, stop - L.price),
       tone: "neg",
       legs: `Sell NIFTY ${strike} CE`,
-      lines: [{ label: `Sell ${strike} CE`, price: r1.price, kind: "entry" }, { label: "SL", price: stop, kind: "stop" }, { label: "T1", price: t1, kind: "target" }, { label: "T2", price: t2, kind: "target" }],
-      rows: four(at(r1.price), at(t1), at(t2), lv(stop)),
-      note: `Rise to ${tag(r1)}, then a red 15m close below it. Stop on a 15m close.`,
-      track: { side: "down", level: r1.price, confirm: r1.price, stop, t1, t2 },
+      lines: [{ label: `Sell ${strike} CE`, price: L.price, kind: "entry" }, { label: "SL", price: stop, kind: "stop" }, { label: "T1", price: t1, kind: "target" }, { label: "T2", price: t2, kind: "target" }],
+      rows: four(at(L.price), at(t1), at(t2), lv(stop)),
+      note: `Rise to ${tag(L)}, then a red 15m close below it. Stop on a 15m close.`,
+      track: { side: "down", level: L.price, confirm: L.price, stop, t1, t2 },
     });
   };
-  const sellPe = () => {
-    if (!s1) return;
-    const stop = s1.price - buf;
+  const sellPe = (L: Level | null = s1) => {
+    if (!L) return;
+    const stop = L.price - buf;
     const strike = dn50(stop);
-    const [a1, a2] = above(s1.price);
-    const t1 = Math.min(a1?.price ?? s1.price + half / 2, s1.price + half);
-    const t2 = Math.max(t1, Math.min(a2?.price ?? t1, s1.price + half));
+    const [a1, a2] = above(L.price);
+    const t1 = Math.min(a1?.price ?? L.price + half / 2, L.price + half);
+    const t2 = Math.max(t1, Math.min(a2?.price ?? t1, L.price + half));
     out.trades.push({
       title: "SELL PE",
-      size: riskSize("PE", s1.price, strike, s1.price - stop),
+      size: riskSize("PE", L.price, strike, L.price - stop),
       tone: "pos",
       legs: `Sell NIFTY ${strike} PE`,
-      lines: [{ label: `Sell ${strike} PE`, price: s1.price, kind: "entry" }, { label: "SL", price: stop, kind: "stop" }, { label: "T1", price: t1, kind: "target" }, { label: "T2", price: t2, kind: "target" }],
-      rows: four(at(s1.price), at(t1), at(t2), lv(stop)),
-      note: `Dip to ${tag(s1)}, then a green 15m close above it. Stop on a 15m close.`,
-      track: { side: "up", level: s1.price, confirm: s1.price, stop, t1, t2 },
+      lines: [{ label: `Sell ${strike} PE`, price: L.price, kind: "entry" }, { label: "SL", price: stop, kind: "stop" }, { label: "T1", price: t1, kind: "target" }, { label: "T2", price: t2, kind: "target" }],
+      rows: four(at(L.price), at(t1), at(t2), lv(stop)),
+      note: `Dip to ${tag(L)}, then a green 15m close above it. Stop on a 15m close.`,
+      track: { side: "up", level: L.price, confirm: L.price, stop, t1, t2 },
     });
   };
   const bearCall = (L: Level | null = r1) => {
@@ -269,9 +271,23 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
     });
   };
 
+  // A level the user picked: the trade works off it (below spot → the bullish side, above → the bearish side).
+  const picked = c.at != null ? (c.levels.find((l) => l.n === c.at) ?? null) : null;
+  const pickFit = (bull: boolean, what: string) => {
+    if (!picked) return;
+    out.fit =
+      (bull && c.lean === "negative") || (!bull && c.lean === "positive")
+        ? { ok: false, text: `Against the ${c.lean} lean: a break of ${tag(picked)} is more likely` }
+        : { ok: true, text: `Fits: ${what} at ${tag(picked)}` };
+  };
   switch (id) {
     case "buy":
-      if (c.lean === "positive") buyCe();
+      if (picked) {
+        const bull = picked.price < c.spot;
+        if (bull) buyCe(picked);
+        else buyPe(picked);
+        pickFit(bull, bull ? "buy CE off support" : "buy PE off resistance");
+      } else if (c.lean === "positive") buyCe();
       else if (c.lean === "negative") buyPe();
       else {
         buyCe();
@@ -279,7 +295,12 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
       }
       break;
     case "sell":
-      if (c.lean === "positive") sellPe();
+      if (picked) {
+        const bull = picked.price < c.spot;
+        if (bull) sellPe(picked);
+        else sellCe(picked);
+        pickFit(bull, bull ? "sell PE at support" : "sell CE at resistance");
+      } else if (c.lean === "positive") sellPe();
       else if (c.lean === "negative") sellCe();
       else nearerFirst(c.spot, r1, s1) === "r" ? sellCe() : sellPe();
       break;
@@ -296,9 +317,12 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
       break;
     }
     case "condor": {
-      if (!r1 || !s1) break;
-      const ce = up50(r1.price + 1);
-      const pe = dn50(s1.price - 1);
+      // A picked level sets its side; the other side is the nearest level across spot.
+      const R = picked && picked.price > c.spot ? picked : r1;
+      const S = picked && picked.price < c.spot ? picked : s1;
+      if (!R || !S) break;
+      const ce = up50(R.price + 1);
+      const pe = dn50(S.price - 1);
       const cr = v ? credit("CE", c.spot, ce, ce + SPREAD_WIDTH, years, v) + credit("PE", c.spot, pe, pe - SPREAD_WIDTH, years, v) : null;
       out.trades.push({
         title: "IRON CONDOR",
@@ -306,14 +330,19 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
         tone: "neutral",
         legs: `Sell ${ce} CE · Buy ${ce + SPREAD_WIDTH} CE · Sell ${pe} PE · Buy ${pe - SPREAD_WIDTH} PE`,
         lines: [{ label: "SL above", price: ce, kind: "stop" }, { label: "SL below", price: pe, kind: "stop" }],
-        rows: four(`${lv(s1.price)}–${lv(r1.price)}`, k(SPREAD_BOOK[0]), k(SPREAD_BOOK[1]), `${lv(ce)} / ${lv(pe)}`),
-        note: `Enter after 09:45 while Nifty is between ${tag(s1)} and ${tag(r1)}. Targets are profit to book. Stop on a 15m close above ${lv(ce)} or below ${lv(pe)}.`,
+        rows: four(`${lv(S.price)}–${lv(R.price)}`, k(SPREAD_BOOK[0]), k(SPREAD_BOOK[1]), `${lv(ce)} / ${lv(pe)}`),
+        note: `Enter after 09:45 while Nifty is between ${tag(S)} and ${tag(R)}. Targets are profit to book. Stop on a 15m close above ${lv(ce)} or below ${lv(pe)}.`,
         extra: sellExtra(cr, spreadSize().lots),
       });
       break;
     }
     case "straddle": {
-      if (!r1 || !s1) break;
+      // A picked level is where you book on its side; the other side books at the nearest level across spot.
+      const R = picked && picked.price > c.spot ? picked : r1;
+      const S = picked && picked.price < c.spot ? picked : s1;
+      if (!R || !S) break;
+      const R2 = above(R.price)[0] ?? null;
+      const S2 = below(S.price)[0] ?? null;
       const atm = Math.round(c.spot / STRIKE_STEP) * STRIKE_STEP;
       out.trades.push({
         title: "BUY STRADDLE",
@@ -328,9 +357,9 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
         })(),
         tone: "neutral",
         legs: `Buy ${atm} CE · Buy ${atm} PE`,
-        lines: [{ label: "Straddle", price: atm, kind: "entry" }, { label: "T1", price: r1.price, kind: "target" }, { label: "T1", price: s1.price, kind: "target" }],
-        rows: four(lv(atm), `${at(r1.price)} / ${at(s1.price)}`, `${r2 ? at(r2.price) : "—"} / ${s2 ? at(s2.price) : "—"}`, "12:30"),
-        note: `Buy both at the open. Book at the first level either way. Exit both if Nifty is still between ${tag(s1)} and ${tag(r1)} at 12:30.`,
+        lines: [{ label: "Straddle", price: atm, kind: "entry" }, { label: "T1", price: R.price, kind: "target" }, { label: "T1", price: S.price, kind: "target" }],
+        rows: four(lv(atm), `${at(R.price)} / ${at(S.price)}`, `${R2 ? at(R2.price) : "—"} / ${S2 ? at(S2.price) : "—"}`, "12:30"),
+        note: `Buy both at the open. Book at the first level either way. Exit both if Nifty is still between ${tag(S)} and ${tag(R)} at 12:30.`,
       });
       break;
     }
@@ -338,6 +367,29 @@ export function planFor(id: StrategyId, c: PlanCtx): Plan {
   if (!out.trades.length) out.none = r1 || s1 ? `needs a level on both sides of ${lv(c.spot)}` : "no levels near spot";
   return out;
 }
+
+/**
+ * The level the picked strategy works off, for the level picker and the chart: the chosen one, else the
+ * strategy's default (spread: nearest spot; buy / sell: the lean's side; condor and straddle: none, they use both sides).
+ */
+export function planLevel(id: StrategyId, c: PlanCtx): Level | null {
+  const chosen = c.at != null ? c.levels.find((l) => l.n === c.at) : null;
+  if (chosen) return chosen;
+  const { r1, s1 } = nearest(c.levels, c.spot);
+  switch (id) {
+    case "spread":
+      return spreadLevel(c);
+    case "buy":
+      return c.lean === "positive" ? s1 : c.lean === "negative" ? r1 : null;
+    case "sell":
+      return c.lean === "positive" ? s1 : c.lean === "negative" ? r1 : nearerFirst(c.spot, r1, s1) === "r" ? r1 : s1;
+    default:
+      return null;
+  }
+}
+
+/** Level-picker label for each strategy. */
+export const PICK_LABEL: Record<StrategyId, string> = { buy: "Buy at", sell: "Sell at", spread: "Sell at", condor: "Sell at", straddle: "Book at" };
 
 /** The level a credit spread sells at: the chosen one, else the one nearest spot. */
 export function spreadLevel(c: PlanCtx): Level | null {
