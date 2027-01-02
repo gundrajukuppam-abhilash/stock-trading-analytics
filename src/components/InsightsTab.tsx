@@ -8,26 +8,7 @@ import { istDate } from "@/lib/instruments";
 import { SHEET_ACCEPT } from "@/lib/read-sheet-file";
 import type { Trade } from "@/lib/types";
 import TradesTab from "./TradesTab";
-
-type Period = "1m" | "3m" | "fy" | "all";
-const PERIODS: [Period, string][] = [
-  ["1m", "1M"],
-  ["3m", "3M"],
-  ["fy", "FY"],
-  ["all", "All"],
-];
-
-function periodStart(p: Period): string {
-  const t = istDate(new Date().toISOString());
-  if (p === "all") return "";
-  if (p === "fy") {
-    const y = Number(t.slice(0, 4)) - (Number(t.slice(5, 7)) < 4 ? 1 : 0);
-    return `${y}-04-01`;
-  }
-  const d = new Date(`${t}T00:00:00Z`);
-  d.setUTCMonth(d.getUTCMonth() - (p === "1m" ? 1 : 3));
-  return d.toISOString().slice(0, 10);
-}
+import { PeriodPicker, usePeriod } from "./PeriodPicker";
 
 const pct = (n: number) => `${Math.round(n * 100)}%`;
 const pctSigned = (n: number) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${Math.abs(Math.round(n * 100))}%`;
@@ -45,15 +26,15 @@ export default function InsightsTab({
   onFetch?: () => Promise<{ ok: boolean; message: string }>;
   onClear: () => void;
 }) {
-  const [period, setPeriod] = useState<Period>("fy");
+  const [range, setPeriod, setRange] = usePeriod();
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [fetching, setFetching] = useState(false);
   const [showList, setShowList] = useState(false);
   const fileIn = useRef<HTMLInputElement>(null);
 
   const allRts = useMemo(() => analyze(trades).roundTrips, [trades]);
-  const from = periodStart(period);
-  const rts = useMemo(() => allRts.filter((r) => istDate(r.exitTime) >= from), [allRts, from]);
+  const { from, to } = range;
+  const rts = useMemo(() => allRts.filter((r) => istDate(r.exitTime) >= from && istDate(r.exitTime) <= to), [allRts, from, to]);
   const ins = useMemo(() => buildInsightsFrom(rts), [rts]);
   const dates = trades.map((t) => istDate(t.time)).sort();
 
@@ -125,13 +106,7 @@ export default function InsightsTab({
         <div className="empty card">Upload a Console tradebook to see what works in your trading.</div>
       ) : (
         <>
-          <div className="chips scroll" role="group" aria-label="Period">
-            {PERIODS.map(([k, l]) => (
-              <button key={k} className="chip" aria-pressed={period === k} onClick={() => setPeriod(k)}>
-                {l}
-              </button>
-            ))}
-          </div>
+          <PeriodPicker range={range} onPick={setPeriod} onRange={setRange} />
 
           {ins.trades < 5 ? (
             <div className="empty card">Only {ins.trades} closed trades in this period. Pick a longer period or upload more.</div>
