@@ -6,7 +6,7 @@ import { fmtDate, fmtMonth, inr, inrSigned, pct, pnlClass } from "@/lib/format";
 import { istDate } from "@/lib/instruments";
 import { SHEET_ACCEPT, readSheetFile } from "@/lib/read-sheet-file";
 import type { KiteMargins } from "@/lib/kite";
-import { type CapitalMove, type LedgerBalance, type Position, capitalFlow, ledgerCapitalFlow, mergeBalances, mergeMoves, openLegs, parseFundsStatement, peakUsedBetween, roiOf, roiReport } from "@/lib/roi";
+import { type CapitalMove, type LedgerBalance, type NettedMove, type Position, capitalFlow, ledgerCapitalFlow, mergeBalances, mergeMoves, netCapitalMoves, openLegs, parseFundsStatement, peakUsedBetween, roiOf, roiReport } from "@/lib/roi";
 import type { RoundTrip, Trade } from "@/lib/types";
 import { CapitalChart, GroupBars, RoiCurve, RoiDrawdown } from "./charts";
 import { useTraderSettings } from "./CallPlanCard";
@@ -334,7 +334,7 @@ export default function AnalysisTab({
             ended={to < today0}
             moves={moves.filter((m) => m.date >= flowFrom && m.date <= to)}
             onAdd={(m) => setMoves(mergeMoves(moves, [m]))}
-            onRemove={(m) => setMoves(moves.filter((x) => x !== m))}
+            onRemove={(rm) => setMoves(moves.filter((x) => !rm.includes(x)))}
           />
 
           {report.trades > 0 && (
@@ -568,7 +568,7 @@ function CapitalMoves({
   ended: boolean;
   moves: CapitalMove[];
   onAdd: (m: CapitalMove) => void;
-  onRemove: (m: CapitalMove) => void;
+  onRemove: (m: CapitalMove[]) => void;
 }) {
   const [adding, setAdding] = useState(false);
   const [full, setFull] = useState(false);
@@ -591,8 +591,14 @@ function CapitalMoves({
       window.visualViewport?.removeEventListener("resize", size);
     };
   }, [full]);
+  // Zerodha settlements that came back are netted out; "Show settlements" lists every statement row.
+  const [showAll, setShowAll] = useState(false);
+  const netted = useMemo(() => netCapitalMoves(moves), [moves]);
+  const rows: NettedMove[] = showAll
+    ? moves.map((m) => ({ ...m, kind: m.amount > 0 ? "add" : /auto-?settled|settlement|transferred back/i.test(m.note) ? "settled" : "withdraw" }))
+    : netted.list;
   const PAGE = 8;
-  const pages = Math.max(1, Math.ceil(moves.length / PAGE));
+  const pages = Math.max(1, Math.ceil(rows.length / PAGE));
   const [pageRaw, setPage] = useState(0);
   const page = Math.min(pageRaw, pages - 1); // stays in range when the period changes
   const [date, setDate] = useState(todayIst);
@@ -608,7 +614,9 @@ function CapitalMoves({
         <Mini label="Started with" value={inr(flow.start)} />
         <Mini label="Added" value={flow.added ? `+${inr(flow.added)}` : inr(0)} cls={flow.added ? "pos" : ""} />
         <Mini label="Withdrawn" value={flow.withdrawn ? `−${inr(flow.withdrawn)}` : inr(0)} cls={flow.withdrawn ? "neg" : ""} />
+        {flow.settled ? <Mini label="Settled to bank by Zerodha" value={`−${inr(flow.settled)}`} sub="not added back yet" /> : null}
         <Mini label="Trading P&L" value={inrSigned(flow.pnl)} cls={pnlClass(flow.pnl)} />
+        {flow.other && Math.abs(flow.other) >= 1 ? <Mini label="Fees & other" value={inrSigned(flow.other)} cls={pnlClass(flow.other)} sub="in the statement, not in trades" /> : null}
         <Mini label={ended ? "Ended with" : "Capital now"} value={inr(flow.now)} />
         {flow.pledged ? <Mini label="Pledged holdings (today)" value={inr(flow.pledged)} /> : null}
       </div>
@@ -649,23 +657,30 @@ function CapitalMoves({
           </div>
         )}
         <div>
-          <div className="muted small">Moves{moves.length ? ` (${moves.length})` : ""}</div>
-          {moves.length === 0 ? (
+          <div className="roi-moves-head">
+            <span className="muted small">Moves{rows.length ? ` (${rows.length})` : ""}</span>
+            {netted.hidden.length > 0 && (
+              <button className="chip small" onClick={() => setShowAll(!showAll)} aria-pressed={showAll}>
+                {showAll ? "Hide settlements" : `Show settlements (${netted.hidden.length})`}
+              </button>
+            )}
+          </div>
+          {rows.length === 0 ? (
             <div className="muted small" style={{ padding: "10px 0" }}>
               None in this period. Upload your funds statement or add one.
             </div>
           ) : (
-            [...moves]
+            [...rows]
               .reverse()
               .slice(page * PAGE, page * PAGE + PAGE)
-              .map((m) => (
-                <div key={`${m.date}${m.amount}${m.note}`} className="roi-move">
+              .map((m, i) => (
+                <div key={`${m.date}${m.amount}${m.note}${i}`} className="roi-move">
                   <span>
-                    {fmtDate(m.date)} <span className="muted small">· {m.amount > 0 ? "Added" : "Withdrawal"}</span>
+                    {fmtDate(m.date)} <span className="muted small">· {moveLabel(m)}</span>
                   </span>
                   <span className={`num ${pnlClass(m.amount)}`}>
                     {inrSigned(m.amount)}
-                    <button className="roi-x" aria-label={`Remove ${fmtDate(m.date)} ${inrSigned(m.amount)}`} onClick={() => onRemove(m)}>
+                    <button className="roi-x" aria-label={`Remove ${fmtDate(m.date)} ${inrSigned(m.amount)}`} onClick={() => onRemove(m.parts ?? [moves.find((x) => x.date === m.date && x.amount === m.amount && x.note === m.note) ?? m])}>
                       ×
                     </button>
                   </span>
@@ -678,7 +693,7 @@ function CapitalMoves({
                 ‹ Newer
               </button>
               <span className="muted">
-                {page * PAGE + 1}–{Math.min(moves.length, page * PAGE + PAGE)} of {moves.length}
+                {page * PAGE + 1}–{Math.min(rows.length, page * PAGE + PAGE)} of {rows.length}
               </span>
               <button className="chip" disabled={page >= pages - 1} onClick={() => setPage(page + 1)} aria-label="Older moves">
                 Older ›
@@ -744,6 +759,12 @@ function TradeList({ title, list, empty }: { title: string; list: Position[]; em
 }
 
 const PREV_LABEL: Record<string, string> = { today: "Day before", week: "Last week", month: "Last month", fy: "Last FY" };
+
+function moveLabel(m: NettedMove) {
+  if (m.kind === "settled") return "Settled to bank by Zerodha";
+  if (m.parts?.length) return m.amount > 0 ? "Added (net)" : "Withdrawal (net)";
+  return m.amount > 0 ? "Added" : "Withdrawal";
+}
 
 function fmtRange(a: string, b: string) {
   return a === b ? fmtDate(a) : `${fmtDate(a)} – ${fmtDate(b)}`;

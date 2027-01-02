@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bookUsed, buildPositions, capitalFlow, ledgerCapitalFlow, openLegs, parseFundsStatement, parseOption, peakUsed, peakUsedBetween, roiReport } from "./roi";
+import { bookUsed, buildPositions, capitalFlow, ledgerCapitalFlow, netCapitalMoves, openLegs, parseFundsStatement, parseOption, peakUsed, peakUsedBetween, roiReport } from "./roi";
 import type { RoundTrip } from "./types";
 
 const rt = (p: Partial<RoundTrip>): RoundTrip => ({
@@ -118,9 +118,33 @@ describe("funds statement", () => {
     const f = ledgerCapitalFlow({ balances: r.balances, capitalToday: 450000, today: "2026-06-10", moves: r.moves, dailyPnl: [{ date: "2026-06-08", pnl: 1000 }], from: "2026-06-01", to: "2026-06-05" });
     expect(f.start).toBe(100000);
     expect(f.now).toBe(0);
-    expect(f.withdrawn).toBe(98000);
+    expect(f.settled).toBe(98000); // only half came back, so it stays a settlement
     // Today's cash is the last balance plus later P&L; the rest of today's capital is pledged.
     expect(f.pledged).toBe(450000 - 51000);
+  });
+
+  it("nets Zerodha settlements against money added back, and same-day in-and-out", () => {
+    const moves = [
+      { date: "2026-06-05", amount: -120000.5, note: "Funds auto-settled to the primary bank account" }, // Friday
+      { date: "2026-06-08", amount: 60000, note: "Funds added using UPI" }, // Monday, split in two
+      { date: "2026-06-08", amount: 59000, note: "Funds added using UPI" },
+      { date: "2026-06-10", amount: -2000, note: "Payout of 2000" },
+      { date: "2026-06-12", amount: 40000, note: "Funds added using UPI" },
+      { date: "2026-06-12", amount: -40000, note: "Payout of 40000" },
+      { date: "2026-06-30", amount: -9000, note: "Funds transferred back as part of quarterly settlement" },
+    ];
+    const { list, hidden } = netCapitalMoves(moves);
+    expect(list.map((m) => [m.date, m.kind, m.amount])).toEqual([
+      ["2026-06-05", "withdraw", -1000.5],
+      ["2026-06-10", "withdraw", -2000],
+      ["2026-06-30", "settled", -9000],
+    ]);
+    expect(hidden).toHaveLength(5);
+    // Netting never changes the total.
+    expect(list.reduce((s, m) => s + m.amount, 0)).toBeCloseTo(moves.reduce((s, m) => s + m.amount, 0), 2);
+    const f = capitalFlow(100000, moves, [], "2026-06-01", "2026-06-30");
+    expect([f.added, f.withdrawn, f.settled]).toEqual([0, 3000.5, 9000]);
+    expect(f.start - f.withdrawn - f.settled).toBeCloseTo(f.now, 2);
   });
 
   it("works back to the starting capital", () => {
