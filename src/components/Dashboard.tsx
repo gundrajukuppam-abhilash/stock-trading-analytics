@@ -79,17 +79,36 @@ export default function Dashboard({
   const [loaded, setLoaded] = useState(false);
 
   // Live data from Kite.
-  const loadOverview = useCallback(async () => {
-    if (demo || guest) return;
+  /** Reload account data from Kite. Resolves with a plain sentence saying what happened. */
+  const loadOverview = useCallback(async (): Promise<{ ok: boolean; message: string }> => {
+    if (demo || guest) return { ok: false, message: "Log in with Zerodha to fetch from Kite." };
     setOverviewError(null);
-    const res = await fetch("/api/kite/overview", { cache: "no-store" });
-    if (res.status === 401) {
-      window.location.href = "/?error=" + encodeURIComponent("Your Zerodha session expired. Please log in again.");
-      return;
+    try {
+      const res = await fetch("/api/kite/overview", { cache: "no-store" });
+      if (res.status === 401) {
+        window.location.href = "/?error=" + encodeURIComponent("Your Zerodha session expired. Please log in again.");
+        return { ok: false, message: "Your Zerodha session expired. Taking you to log in again…" };
+      }
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const msg = json.error ?? `Zerodha didn't answer (error ${res.status}). Try again in a minute.`;
+        setOverviewError(msg);
+        return { ok: false, message: msg };
+      }
+      setOverview(json);
+      const n = Array.isArray(json.trades) ? json.trades.length : 0;
+      const time = new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" });
+      return {
+        ok: true,
+        message: n
+          ? `Fetched ${n} trade${n === 1 ? "" : "s"} from today on Kite (${time}). Funds updated too.`
+          : `Kite has no trades for today (${time}), so nothing new to add. It only gives today's trades; upload a tradebook for older ones. Funds updated.`,
+      };
+    } catch {
+      const msg = "Couldn't reach Zerodha. Check your connection and try again.";
+      setOverviewError(msg);
+      return { ok: false, message: msg };
     }
-    const json = await res.json();
-    if (!res.ok) setOverviewError(json.error ?? "Could not load data from Zerodha");
-    else setOverview(json);
   }, [demo, guest]);
 
   useEffect(() => {
@@ -280,12 +299,12 @@ export default function Dashboard({
                 (overviewError ? (
                   <div className="card">
                     <p className="neg">{overviewError}</p>
-                    <button className="btn" onClick={loadOverview}>
+                    <button className="btn" onClick={() => loadOverview()}>
                       Retry
                     </button>
                   </div>
                 ) : overview ? (
-                  <AccountTab overview={overview} onRefresh={demo ? undefined : loadOverview} />
+                  <AccountTab overview={overview} onRefresh={demo ? undefined : () => void loadOverview()} />
                 ) : (
                   <div className="empty">Loading your account from Zerodha…</div>
                 ))}
