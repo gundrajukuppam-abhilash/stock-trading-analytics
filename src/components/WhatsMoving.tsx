@@ -94,7 +94,6 @@ export default function WhatsMoving({ bars }: { bars: DailyBar[] }) {
       </div>
 
       {data ? <Tiles data={data} /> : null}
-      <SigmaCards bars={bars} live={data && isToday ? { price: data.nifty.price, day: data.day } : null} />
       {data ? (
         <>
           <div className="grid grid-2">
@@ -111,6 +110,7 @@ export default function WhatsMoving({ bars }: { bars: DailyBar[] }) {
           <VolumeTable stocks={data.stocks} />
         </>
       ) : null}
+      <SigmaCards bars={bars} live={data && isToday ? { price: data.nifty.price, day: data.day } : null} />
       <p className="muted small" style={{ margin: 0 }}>
         Prices from Yahoo Finance, 5-minute candles (can lag a minute). Points per stock use approximate index weights. For education only, not investment advice.
       </p>
@@ -192,27 +192,58 @@ function SigmaCards({ bars: hist, live }: { bars: DailyBar[]; live: { price: num
       return { k, current, stats };
     });
   }, [bars, years]);
+  // Collapsed by default: a one-line summary, tap to see the full cards. Open/closed is remembered.
+  const [open, setOpen] = useState(false);
+  useEffect(() => setOpen(localStorage.getItem(SIGMA_OPEN) === "1"), []);
+  const toggle = () => {
+    const next = !open;
+    setOpen(next);
+    localStorage.setItem(SIGMA_OPEN, next ? "1" : "0");
+  };
   return (
-    <section className="stack" style={{ gap: 12 }}>
-      <div className="card-head" style={{ margin: 0, flexWrap: "wrap" }}>
-        <div>
-          <h2>Today vs a normal move</h2>
-          <div className="muted small">Purple band = ±1σ, Nifty&apos;s normal range. Yellow mark = where Nifty is now.</div>
+    <section className="card sigma-fold" style={{ padding: 0 }}>
+      <button type="button" className="sigma-toggle" aria-expanded={open} aria-controls="sigma-body" onClick={toggle}>
+        <strong>Normal move (σ)</strong>
+        <span className="sigma-sum">
+          {cards.map(({ k, current, stats }) =>
+            stats ? (
+              <span key={k}>
+                {SHORT[k]} <b className={cls(current.ret)}>{sp(current.ret)}</b> · {moveWord(current.ret / stats.stdev)}
+              </span>
+            ) : null,
+          )}
+        </span>
+        <span className="sigma-more">
+          {open ? "Hide" : "Show"}
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" style={{ transform: open ? "rotate(180deg)" : undefined }}>
+            <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+          </svg>
+        </span>
+      </button>
+      {open ? (
+        <div id="sigma-body" className="stack" style={{ gap: 12, padding: "0 16px 16px" }}>
+          <div className="card-head" style={{ margin: 0, flexWrap: "wrap" }}>
+            <div className="muted small">Purple band = ±1σ, Nifty&apos;s normal range. Yellow mark = where Nifty is now.</div>
+            <div className="chips" role="tablist" aria-label="History used">
+              {SPANS.map(([l, y]) => (
+                <button key={l} className="chip" role="tab" aria-selected={years === y} onClick={() => setYears(y)}>
+                  {l}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="sigma-grid">
+            {cards.map(({ k, current, stats }) => (stats ? <SigmaCard key={k} kind={k} current={current} stats={stats} /> : null))}
+          </div>
         </div>
-        <div className="chips" role="tablist" aria-label="History used">
-          {SPANS.map(([l, y]) => (
-            <button key={l} className="chip" role="tab" aria-selected={years === y} onClick={() => setYears(y)}>
-              {l}
-            </button>
-          ))}
-        </div>
-      </div>
-      <div className="sigma-grid">
-        {cards.map(({ k, current, stats }) => (stats ? <SigmaCard key={k} kind={k} current={current} stats={stats} /> : null))}
-      </div>
+      ) : null}
     </section>
   );
 }
+
+const SIGMA_OPEN = "tl_sigma_open";
+const SHORT: Record<PeriodKind, string> = { day: "Day", week: "Week", month: "Month" };
+const moveWord = (z: number) => (Math.abs(z) < 1 ? "normal" : Math.abs(z) < 2 ? "big" : "very big");
 
 const SINCE: Record<PeriodKind, string> = { day: "from yesterday's close", week: "from last week's close", month: "from last month's close" };
 const NOUN: Record<PeriodKind, string> = { day: "Today", week: "This week", month: "This month" };
@@ -220,7 +251,7 @@ const NOUN: Record<PeriodKind, string> = { day: "Today", week: "This week", mont
 function SigmaCard({ kind, current, stats }: { kind: PeriodKind; current: Move; stats: MoveStats }) {
   const ref = current.prevClose;
   const z = current.ret / stats.stdev;
-  const word = Math.abs(z) < 1 ? "normal" : Math.abs(z) < 2 ? "big" : "very big";
+  const word = moveWord(z);
   // Band spans ±2σ; the ±1σ part is filled.
   const pos = (f: number) => `${Math.min(100, Math.max(0, 50 + (f / (2 * stats.stdev)) * 50))}%`;
   const rows: [string, number][] = [

@@ -38,7 +38,7 @@ import { dayBias, type GradeResult, gradeCall, scorecard, type SetupScore, sessi
 import { useAlerts } from "./alerts";
 import { dayLean, type HigherFrame, intradayTrend, type LeanRead, leanSide, withToday } from "@/lib/day-lean";
 import { impliedVol, monthlyExpiry, nextExpiry, NIFTY_OPTIONS, type OptionSpec, stockStrikeStep, yearsTo } from "@/lib/nifty-options";
-import { bothCalls, type GapKind, gapStats, nextSession, type ScenarioTrade, tomorrowPlan } from "@/lib/nifty-scenarios";
+import { bothCalls, type GapKind, gapStats, nextSession, tomorrowPlan } from "@/lib/nifty-scenarios";
 import { NIFTY, NIFTY50_STOCKS, symbolOf } from "@/lib/symbols";
 import { type PanelCtx, PlanPanel, ScenarioPanel, SpreadPanel, useTraderSettings } from "./CallPlanCard";
 import { spreadFor } from "@/lib/nifty-spread";
@@ -165,9 +165,6 @@ export interface HomeSummary {
   spot: number;
   sigma: { low: number; high: number } | null;
   dayRange: { low: number; high: number } | null;
-  /** The picked strategy's lines (Nifty levels), so daily / weekly charts can draw the same plan. */
-  stratLines: { key: string; price: number; label: string; color: string; dash: boolean }[];
-  strategyLabel: string;
 }
 
 /**
@@ -217,8 +214,6 @@ export default function NiftyChannels({ funds = null, headless = false, onSummar
     setPlanOnChartState(on);
     localStorage.setItem(PLAN_LINES, on ? "on" : "off");
   };
-  /** Daily / weekly Nifty: the 15-minute plan's strategy lines, from a headless copy of this screen. */
-  const [planSum, setPlanSum] = useState<HomeSummary | null>(null);
   /** Credit spread: the price of the level the user picked to sell at (levels renumber as price moves); null = nearest to spot. */
   const [spreadAt, setSpreadAt] = useState<number | null>(null);
   const [lotSizes, setLotSizes] = useState<Record<string, number>>({});
@@ -259,7 +254,6 @@ export default function NiftyChannels({ funds = null, headless = false, onSummar
   const [drawn, setDrawn] = useState<ManualChannel[]>([]);
   const [taps, setTaps] = useState<{ i: number; price: number }[] | null>(null);
   const [trader, setTrader] = useTraderSettings();
-  const [panel, setPanel] = useState(true);
   const [gapPick, setGapPick] = useState<GapKind>("flat");
   /** Which call panel shows: today's running session or tomorrow's plan (default: today while trading, tomorrow after the close). */
   const [view, setView] = useState<"today" | "tomorrow" | null>(null);
@@ -655,13 +649,6 @@ export default function NiftyChannels({ funds = null, headless = false, onSummar
   const planLines = open
     ? tradeLines(open, open.entryIndex - start, "o", `Bought ${rightOf(open)}`)
     : nextCalls.flatMap((t) => tradeLines(t, n - start + (formingBar ? 1 : 0), `w${t.side}`, `Buy ${rightOf(t)}`));
-  const watch = items
-    .flatMap((it) =>
-      triggers(it.ch, last, n, frame)
-        .filter((t) => PLAN_SETUPS.includes(t.name))
-        .map((t) => ({ channel: it.key, text: `${SETUP_LABEL[t.name]} — ${t.text.replace(/ Target .*$/, "")}`, near: Math.abs(lineAt(it.ch, n).mid - ltp) })),
-    )
-    .sort((a, b) => a.near - b.near);
   // Project to the end of the current session, or through the whole next one once today is over; daily and weekly: two holds ahead.
   const future = frame.intraday ? Math.max(1, (sessionDone ? frame.perDay : candlesLeft(frame, last.time)) - (formingBar ? 1 : 0)) : 2 * frame.maxHold;
   const shown = items.filter((it) => (it.auto ? show[it.key] : show.drawn));
@@ -916,6 +903,31 @@ export default function NiftyChannels({ funds = null, headless = false, onSummar
       { label: "Volume", value: m?.volRatio != null ? `${m.volRatio.toFixed(1)}× usual` : "—" },
     ];
   }
+  // Daily / weekly Nifty: the same strategy plan, built from this time frame's own candles, channels and σ
+  // (week σ on the weekly chart), with the usual candle of this frame as the move it aims for.
+  let frameCtx: PlanCtx | null = null;
+  if (isNifty && !frame.intraday && n >= 12) {
+    const recent = bars.slice(-20);
+    const avgRange = bars.slice(-10).reduce((a, b) => a + b.high - b.low, 0) / Math.min(10, n);
+    const prevBar = bars[n - 2];
+    const sg = frame.id === "1wk" ? sigma?.week : sigma?.day;
+    const levels = buildLevels({
+      spot: ltp,
+      channels: items.map((it) => {
+        const l = lineAt(it.ch, n - 1);
+        return { label: it.label, low: l.low, mid: l.mid, up: l.up };
+      }),
+      bars: recent,
+      pdh: prevBar?.high ?? null,
+      pdl: prevBar?.low ?? null,
+      oi: null,
+      sigma: sg ? { ref: sg.ref, avg: sg.avg, sd: sg.sd } : null,
+      volZones: null,
+      reach: avgRange * 2,
+      prevWord: frame.id === "1wk" ? "Last week's" : "Yesterday's",
+    });
+    frameCtx = { spot: ltp, lean: (leanOf ? leanOf(last.day).lean : "flat") as PlanCtx["lean"], levels, day: last.day, time: last.time || "15:30", vol, lotSize: sized.lotSize, candle15: avgRange / 4, adr: avgRange * 2, funds: funds ?? trader.capital, maxLots: trader.maxLots };
+  }
   // Today's plan, live: follows the latest levels while waiting; fixed from the trigger until it exits.
   const live = planCtx && lvView === "today" && !sessionDone ? stepLive(liveRef.current, { day: last.day, strategy, fresh: planFor(strategy, planCtx).trades, today: todayBars, spot: ltp, lastTime: frame.last }) : null;
   liveOut.current = live;
@@ -923,10 +935,10 @@ export default function NiftyChannels({ funds = null, headless = false, onSummar
   const KIND_COLOR = { entry: "var(--accent)", stop: "var(--loss)", target: "var(--profit)" } as const;
   // Chart stays clean: only the selected level (the one the plan sells / trades at), and the plan's own lines once tapped.
   const selLevel = planCtx ? spreadLevel(planCtx) : null;
-  const tagOf = (price: number) => keyLevels.find((k) => Math.abs(k.price - price) <= 1);
+  const tagOf = (price: number) => (frameCtx?.levels ?? keyLevels).find((k) => Math.abs(k.price - price) <= 1);
   const stratLines =
-    planCtx && planOnChart
-      ? (live?.trades ?? planFor(strategy, planCtx).trades)
+    (planCtx || frameCtx) && planOnChart
+      ? (live?.trades ?? planFor(strategy, (planCtx ?? frameCtx)!).trades)
           .filter((t) => !t.title.startsWith("OTHER SIDE"))
           .flatMap((t, j) =>
             t.lines.map((l, i) => {
@@ -935,8 +947,6 @@ export default function NiftyChannels({ funds = null, headless = false, onSummar
             }),
           )
       : [];
-  // Daily / weekly Nifty: draw the 15-minute plan's lines from the last candle onward.
-  const dailyStratLines = isNifty && !frame.intraday && planOnChart && planSum ? planSum.stratLines.map((l) => ({ ...l, from: n - start - 1 })) : [];
   const levelLines = (selLevel ? [selLevel] : [])
     .filter((l) => !stratLines.some((x) => Math.abs(x.price - l.price) <= 1))
     .map((l) => ({
@@ -974,15 +984,6 @@ export default function NiftyChannels({ funds = null, headless = false, onSummar
       spot: ltp,
       sigma: sigma?.day ? { low: sigma.day.ref * (1 - sigma.day.sd), high: sigma.day.ref * (1 + sigma.day.sd) } : null,
       dayRange: todayLo != null && todayHi != null ? { low: todayLo, high: todayHi } : null,
-      stratLines: ((live?.trades ?? plan?.trades) ?? [])
-        .filter((t) => !t.title.startsWith("OTHER SIDE"))
-        .flatMap((t, j) =>
-          t.lines.map((l, i) => {
-            const k = tagOf(l.price);
-            return { key: `sp${j}${i}`, price: l.price, label: `${k ? `${circled(k.n)} ` : ""}${l.label} ${fmt(l.price)}`, color: KIND_COLOR[l.kind], dash: l.kind !== "entry" };
-          }),
-        ),
-      strategyLabel: STRATEGIES.find((x) => x.id === strategy)?.label ?? "",
     };
     return null;
   }
@@ -1096,20 +1097,9 @@ export default function NiftyChannels({ funds = null, headless = false, onSummar
           onPick={taps ? pick : undefined}
           draft={(taps ?? []).filter((t) => t.i >= start).map((t) => ({ i: t.i - start, price: t.price }))}
           trades={marks}
-          lines={[...sigmaLines, ...(keyLevels.length ? levelLines : oiLines), ...(cf ? [...(open && shownView === "today" ? planLines : []), ...stratLines] : shownView === "tomorrow" ? tomorrowLines : planLines), ...dailyStratLines]}
+          lines={[...sigmaLines, ...(keyLevels.length ? levelLines : oiLines), ...(cf ? [...(open && shownView === "today" ? planLines : []), ...stratLines] : [...(!frame.intraday ? [] : shownView === "tomorrow" ? tomorrowLines : planLines), ...stratLines])]}
           points={shownView === "tomorrow" && !cf ? gapPoints : []}
           forming={!!formingBar}
-          overlay={
-            !frame.intraday ? (
-              panel ? (
-                <PositionalPanel sym={sym.code} frame={frame} next={nextLive} labelOf={labelOf} watch={watch} onHide={() => setPanel(false)} />
-              ) : (
-                <button className="btn btn-sm" onClick={() => setPanel(true)}>
-                  Show levels
-                </button>
-              )
-            ) : null
-          }
           height={460}
           ariaLabel={`${sym.name} ${frame.label} candles with price channels and the call-buy plan`}
         />
@@ -1124,13 +1114,14 @@ export default function NiftyChannels({ funds = null, headless = false, onSummar
             <i style={{ background: "none", borderTop: "2px dashed var(--text-2)", borderRadius: 0, height: 0, verticalAlign: 3 }} />
             Middle line
           </span>
-          {(planCtx || (isNifty && !frame.intraday)) && (
-            <label className="plan-lines-toggle">
-              <input type="checkbox" checked={planOnChart} onChange={(e) => setPlanOnChart(e.target.checked)} />
-              Strategy levels · {planCtx ? STRATEGIES.find((x) => x.id === strategy)?.label : (planSum?.strategyLabel ?? STRATEGIES.find((x) => x.id === strategy)?.label)}
-            </label>
+          {(planCtx || frameCtx) && (
+            <span className="plan-lines-toggle">
+              {planOnChart && <span className="muted small">Showing: {STRATEGIES.find((x) => x.id === strategy)?.label}</span>}
+              <button className="chip plan-chip" aria-pressed={planOnChart} onClick={() => setPlanOnChart(!planOnChart)}>
+                {planOnChart ? "Hide strategy levels" : "Show strategy levels"}
+              </button>
+            </span>
           )}
-          {isNifty && !frame.intraday && planOnChart && <NiftyChannels headless onSummary={setPlanSum} />}
         </div>
         {brokenDrawn > 0 && <div className="muted small" style={{ marginTop: 6 }}>A channel you drew starts before this data — draw it again.</div>}
       </div>
@@ -1267,73 +1258,6 @@ function ChartPicker({ symbol, tf, onChange, bare }: { symbol: string; tf: Frame
             </button>
           ))}
         </div>
-      </div>
-    </div>
-  );
-}
-
-const panelBox: React.CSSProperties = {
-  background: "color-mix(in srgb, var(--surface) 92%, transparent)",
-  border: "1px solid var(--border)",
-  borderRadius: 8,
-  padding: "8px 10px",
-  fontSize: 12,
-  lineHeight: 1.45,
-  boxShadow: "0 1px 3px rgba(0,0,0,.12)",
-};
-
-/** Daily and weekly charts: the next likely long trade in price terms (no option sizing). */
-function PositionalPanel({
-  sym,
-  frame,
-  next,
-  labelOf,
-  watch,
-  onHide,
-}: {
-  sym: string;
-  frame: Frame;
-  next: ScenarioTrade | null;
-  labelOf: (k: string) => string;
-  watch: { channel: string; text: string }[];
-  onHide: () => void;
-}) {
-  return (
-    <div style={panelBox}>
-      <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-        <div style={{ fontWeight: 700, fontSize: 13 }}>
-          {sym} · {frame.label} · next long setup
-        </div>
-        <button onClick={onHide} aria-label="Hide levels" style={{ background: "none", border: 0, color: "var(--text-2)", cursor: "pointer", fontSize: 14, lineHeight: 1 }}>
-          ×
-        </button>
-      </div>
-      {next ? (
-        <>
-          <div>
-            <strong>{labelOf(next.channel)}</strong> {SETUP_LABEL[next.setup].toLowerCase()} — {next.trigger.replace(/^A green \S+ candle/, "a green candle")}
-          </div>
-          <div>
-            Buy ≈ {px(next.entry)} · <span className="neg">SL {px(next.stop)}</span> · <span className="pos">Target {px(next.target)}</span> · else exit after{" "}
-            {frame.maxHold} candles
-          </div>
-          <div className="muted">
-            Risk {px(next.risk, next.entry)} for {px(next.reward, next.entry)} ({(next.reward / next.risk).toFixed(1)}× on paper)
-            {next.record && next.record.trades > 0 && ` · tested: ${next.record.trades} trades, ${Math.round((next.record.wins / next.record.trades) * 100)}% gained`}
-          </div>
-        </>
-      ) : (
-        <div>
-          <strong>No setup with R:R above 1:1 from here.</strong>
-          {watch[0] && (
-            <div className="muted">
-              Watch: {labelOf(watch[0].channel)} — {watch[0].text}
-            </div>
-          )}
-        </div>
-      )}
-      <div className="muted" style={{ marginTop: 4, fontSize: 11 }}>
-        Price levels only · rules, not advice
       </div>
     </div>
   );
