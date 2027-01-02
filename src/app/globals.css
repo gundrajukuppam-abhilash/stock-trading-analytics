@@ -719,3 +719,10 @@ button.roi-month { border: 2px solid transparent; font: inherit; cursor: pointer
 .roi-sum-total { border-bottom: 0; border-top: 1px solid var(--text, #ddd); font-weight: 600; padding-top: 8px; margin-top: 2px; }
 .roi-flow-apart { margin-top: 8px; max-width: 260px; }
 .stack.roi { scroll-margin-top: 80px; }
+.roi-settle { margin-top: 14px; }
+.roi-settle-title { margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.04em; }
+.roi-settle-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.roi-settle-table th { text-align: left; font-weight: 500; color: var(--muted, #9aa0b4); font-size: 12px; padding: 6px 4px; border-bottom: 1px solid var(--border, #2a2f3d); }
+.roi-settle-table th.num, .roi-settle-table td.num { text-align: right; }
+.roi-settle-table td { padding: 8px 4px; border-bottom: 1px dashed var(--border, #2a2f3d); vertical-align: top; }
+.roi-settle-table tfoot td { font-weight: 600; border-bottom: 0; border-top: 1px solid var(--border, #2a2f3d); }

@@ -6,7 +6,7 @@ import { fmtDate, fmtMonth, inr, inrSigned, pct, pnlClass } from "@/lib/format";
 import { istDate } from "@/lib/instruments";
 import { SHEET_ACCEPT, readSheetFile } from "@/lib/read-sheet-file";
 import type { KiteMargins } from "@/lib/kite";
-import { type CapitalMove, type FoObligation, loadDaily, mergeObligations, saveDaily, type LedgerBalance, type NettedMove, type Position, capitalFlow, ledgerCapitalFlow, mergeBalances, mergeMoves, netCapitalMoves, openLegs, parseFundsStatement, peakUsedBetween, roiOf, roiReport } from "@/lib/roi";
+import { type CapitalMove, type FoObligation, loadDaily, mergeObligations, saveDaily, type LedgerBalance, type NettedMove, type Position, settlementRows, capitalFlow, ledgerCapitalFlow, mergeBalances, mergeMoves, netCapitalMoves, openLegs, parseFundsStatement, peakUsedBetween, roiOf, roiReport } from "@/lib/roi";
 import type { RoundTrip, Trade } from "@/lib/types";
 import { CapitalChart, GroupBars, RoiCurve, RoiDrawdown } from "./charts";
 import { useTraderSettings } from "./CallPlanCard";
@@ -693,7 +693,7 @@ function CapitalMoves({
   const netted = useMemo(() => netCapitalMoves(moves), [moves]);
   const rows: NettedMove[] = showAll
     ? moves.map((m) => ({ ...m, kind: m.amount > 0 ? "add" : /auto-?settled|settlement|transferred back/i.test(m.note) ? "settled" : "withdraw" }))
-    : netted.list;
+    : netted.list.filter((m) => Math.abs(m.amount) >= 1);
   const PAGE = 8;
   const pages = Math.max(1, Math.ceil(rows.length / PAGE));
   const [pageRaw, setPage] = useState(0);
@@ -708,6 +708,7 @@ function CapitalMoves({
         <span className="muted small">Additions and withdrawals don&apos;t change ROI</span>
       </div>
       <FlowSum flow={flow} ended={ended} />
+      <Settlements moves={moves} />
       {flow.pledged ? (
         <div className="roi-flow-apart">
           <Mini label="Pledged holdings (today)" value={inr(flow.pledged)} sub="not part of the sum" />
@@ -854,6 +855,55 @@ function TradeList({ title, list, empty }: { title: string; list: Position[]; em
 const PREV_LABEL: Record<string, string> = { today: "Day before", week: "Last week", month: "Last month", fy: "Last FY" };
 
 /** Capital moves as a sum that adds up exactly in the rounded rupees shown. */
+/** Zerodha's settlements in the period, one row each, with what was added back. */
+function Settlements({ moves }: { moves: CapitalMove[] }) {
+  const rows = useMemo(() => settlementRows(moves), [moves]);
+  if (!rows.length) return null;
+  const sum = (k: "sent" | "back" | "diff") => rows.reduce((s, r) => s + Math.round(r[k]), 0);
+  const signed = (v: number) => (v === 0 ? inr(0) : `${v > 0 ? "+" : "−"}${inr(Math.abs(v))}`);
+  return (
+    <div className="roi-settle">
+      <div className="muted small roi-settle-title">Zerodha settlements</div>
+      <table className="roi-settle-table">
+        <thead>
+          <tr>
+            <th>Month</th>
+            <th className="num">Sent to bank</th>
+            <th className="num">Added back</th>
+            <th className="num">Diff</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.date}>
+              <td>
+                {fmtMonth(r.date.slice(0, 7))}
+                <div className="muted small">{fmtDate(r.date)}</div>
+              </td>
+              <td className="num">{inr(Math.round(r.sent))}</td>
+              <td className="num">
+                {r.back ? inr(Math.round(r.back)) : <span className="muted">not yet</span>}
+                {r.backDates.length ? <div className="muted small">{r.backDates.map(fmtDate).join(", ")}</div> : null}
+              </td>
+              <td className={`num ${pnlClass(Math.round(r.diff))}`}>{signed(Math.round(r.diff))}</td>
+            </tr>
+          ))}
+        </tbody>
+        {rows.length > 1 && (
+          <tfoot>
+            <tr>
+              <td>Total</td>
+              <td className="num">{inr(sum("sent"))}</td>
+              <td className="num">{inr(sum("back"))}</td>
+              <td className={`num ${pnlClass(sum("diff"))}`}>{signed(sum("diff"))}</td>
+            </tr>
+          </tfoot>
+        )}
+      </table>
+    </div>
+  );
+}
+
 const PERIOD_NAME: Record<Period, string> = { today: "Today", week: "This week", month: "This month", fy: "This FY", all: "All time", custom: "Custom" };
 
 function FlowSum({ flow, ended }: { flow: ReturnType<typeof capitalFlow>; ended: boolean }) {

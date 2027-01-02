@@ -559,7 +559,8 @@ export function netCapitalMoves(moves: CapitalMove[]): { list: NettedMove[]; hid
     parts.forEach((x) => used.add(x));
     hidden.push(...parts);
     const amount = round2(parts.reduce((s, x) => s + x.amount, 0));
-    if (Math.abs(amount) >= 1) list.push({ date: parts[0].date, amount, note, kind: settlement ? "settleDiff" : amount > 0 ? "add" : "withdraw", parts });
+    // A settlement that came back in full still gets a (zero) line, for the settlements table.
+    if (settlement || Math.abs(amount) >= 1) list.push({ date: parts[0].date, amount, note, kind: settlement ? "settleDiff" : amount > 0 ? "add" : "withdraw", parts });
   };
   for (const m of sorted) {
     if (!isSettlement(m) || used.has(m)) continue;
@@ -587,6 +588,30 @@ export function netCapitalMoves(moves: CapitalMove[]): { list: NettedMove[]; hid
   }
   list.sort((a, b) => a.date.localeCompare(b.date));
   return { list, hidden };
+}
+
+/** One Zerodha settlement: sent to the bank, what came back (if any), and the difference. */
+export interface SettlementRow {
+  date: string;
+  sent: number;
+  back: number;
+  backDates: string[];
+  /** back − sent (negative = less came back). */
+  diff: number;
+}
+
+/** Zerodha settlements in `moves`, oldest first, matched with the money added back. */
+export function settlementRows(moves: CapitalMove[]): SettlementRow[] {
+  const rows: SettlementRow[] = [];
+  for (const m of netCapitalMoves(moves).list) {
+    if (m.kind === "settled") rows.push({ date: m.date, sent: -m.amount, back: 0, backDates: [], diff: m.amount });
+    else if (m.kind === "settleDiff" && m.parts?.length) {
+      const [out, ...back] = m.parts;
+      const backSum = round2(back.reduce((s, x) => s + x.amount, 0));
+      rows.push({ date: out.date, sent: -out.amount, back: backSum, backDates: [...new Set(back.map((x) => x.date))], diff: m.amount });
+    }
+  }
+  return rows;
 }
 
 const moveTotals = (moves: CapitalMove[]) => {
