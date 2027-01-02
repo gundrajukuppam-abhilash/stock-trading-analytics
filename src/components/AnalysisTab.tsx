@@ -541,6 +541,10 @@ function CapitalMoves({
   onRemove: (m: CapitalMove) => void;
 }) {
   const [adding, setAdding] = useState(false);
+  const PAGE = 8;
+  const pages = Math.max(1, Math.ceil(moves.length / PAGE));
+  const [pageRaw, setPage] = useState(0);
+  const page = Math.min(pageRaw, pages - 1); // stays in range when the period changes
   const [date, setDate] = useState(todayIst);
   const [amt, setAmt] = useState("");
   const [kind, setKind] = useState<"add" | "withdraw">("add");
@@ -566,7 +570,7 @@ function CapitalMoves({
       <div className="roi-moves">
         <div style={{ minWidth: 0 }}>{flow.series.length > 1 ? <CapitalChart data={flow.series} /> : <div className="empty">No moves or trades in this period.</div>}</div>
         <div>
-          <div className="muted small">Moves</div>
+          <div className="muted small">Moves{moves.length ? ` (${moves.length})` : ""}</div>
           {moves.length === 0 ? (
             <div className="muted small" style={{ padding: "10px 0" }}>
               None in this period. Upload your funds statement or add one.
@@ -574,7 +578,7 @@ function CapitalMoves({
           ) : (
             [...moves]
               .reverse()
-              .slice(0, 8)
+              .slice(page * PAGE, page * PAGE + PAGE)
               .map((m) => (
                 <div key={`${m.date}${m.amount}${m.note}`} className="roi-move">
                   <span>
@@ -588,6 +592,19 @@ function CapitalMoves({
                   </span>
                 </div>
               ))
+          )}
+          {pages > 1 && (
+            <div className="roi-pager small">
+              <button className="chip" disabled={page === 0} onClick={() => setPage(page - 1)} aria-label="Newer moves">
+                ‹ Newer
+              </button>
+              <span className="muted">
+                {page * PAGE + 1}–{Math.min(moves.length, page * PAGE + PAGE)} of {moves.length}
+              </span>
+              <button className="chip" disabled={page >= pages - 1} onClick={() => setPage(page + 1)} aria-label="Older moves">
+                Older ›
+              </button>
+            </div>
           )}
           {adding ? (
             <form
