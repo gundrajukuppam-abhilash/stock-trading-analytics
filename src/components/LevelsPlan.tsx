@@ -201,7 +201,7 @@ export function LevelsPlan({
           ))}
         </div>
       )}
-      <div className="muted small">{onChart ? "Lines on the chart · tap the strategy again to hide" : "Tap a strategy to draw its lines on the chart"}</div>
+      <div className="muted small">{onChart ? "Lines on the chart · untick Strategy levels under the chart to hide" : "Tick Strategy levels under the chart to draw its lines"}</div>
       {plan.none && <div className="muted small">No plan: {plan.none}.</div>}
       {live?.status && <div className={`lv-live small ${live.tone ?? ""}`}>{live.status}</div>}
       {live?.rec.prev && <div className="muted small">{live.rec.prev}</div>}
