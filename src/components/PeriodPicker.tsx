@@ -45,7 +45,7 @@ export interface PeriodRange {
 const STORE = "tl_period";
 
 /** Period state shared by P&L and Insights, remembered in the browser. */
-export function usePeriod(): [PeriodRange, (p: Period) => void, (from: string, to: string) => void] {
+export function usePeriod(): [PeriodRange, (p: Period) => void, (from: string, to: string) => void, (p: Period, c: [string, string]) => void] {
   const [period, setPeriod] = useState<Period>("fy");
   const [custom, setCustom] = useState<[string, string]>(() => {
     const t = todayIst();
@@ -76,11 +76,17 @@ export function usePeriod(): [PeriodRange, (p: Period) => void, (from: string, t
     setCustom(c);
     save(period, c);
   };
+  /** Set the period and the custom dates together (e.g. a tapped month, or undoing it). */
+  const setBoth = (p: Period, c: [string, string]) => {
+    setPeriod(p);
+    setCustom(c);
+    save(p, c);
+  };
   const range: PeriodRange =
     period === "custom"
       ? { period, from: custom[0], to: custom[1], label: `${fmtDate(custom[0])} – ${fmtDate(custom[1])}` }
       : { period, from: periodStart(period), to: todayIst(), label: PERIODS.find((x) => x[0] === period)![1] };
-  return [range, pick, setRange];
+  return [range, pick, setRange, setBoth];
 }
 
 /** Period chips, plus From / To dates when Custom is picked. */

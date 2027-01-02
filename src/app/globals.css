@@ -655,6 +655,10 @@ select { height: 36px; border: 1px solid var(--border-2); border-radius: 10px; b
 .roi-months { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 .roi-month { border-radius: 10px; padding: 10px 6px; text-align: center; display: flex; flex-direction: column; gap: 4px; color: #fff; }
 .roi-month strong { font-size: 16px; }
+button.roi-month { border: 2px solid transparent; font: inherit; cursor: pointer; }
+.roi-month.on { border-color: #fff; box-shadow: 0 0 0 3px var(--accent, #8b7cff); }
+.roi-months:has(.roi-month.on) .roi-month:not(.on) { opacity: 0.55; }
+.roi-month-banner { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 14px; border-radius: 12px; background: rgba(139, 124, 255, 0.14); border: 1px solid rgba(139, 124, 255, 0.45); }
 .roi-strat { padding: 12px 0; border-top: 1px solid var(--border); }
 .roi-strat-top { display: flex; justify-content: space-between; align-items: baseline; }
 .roi-strat-top strong { font-size: 17px; }
@@ -714,3 +718,4 @@ select { height: 36px; border: 1px solid var(--border-2); border-radius: 10px; b
 .roi-sum-row .num { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .roi-sum-total { border-bottom: 0; border-top: 1px solid var(--text, #ddd); font-weight: 600; padding-top: 8px; margin-top: 2px; }
 .roi-flow-apart { margin-top: 8px; max-width: 260px; }
+.stack.roi { scroll-margin-top: 80px; }
