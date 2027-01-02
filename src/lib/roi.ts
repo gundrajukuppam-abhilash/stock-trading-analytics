@@ -414,7 +414,10 @@ function toIsoDate(s: string): string | null {
 /** Cash in the trading account at the end of a day, from the ledger (margin blocked added back). */
 export interface LedgerBalance {
   date: string;
+  /** Cash at the end of the day, with margin blocked added back. */
   cash: number;
+  /** Margin still blocked at the end of the day (part of cash). */
+  blocked?: number;
 }
 
 const prevDay = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) - 86400e3).toISOString().slice(0, 10);
@@ -425,7 +428,14 @@ export interface FoObligation {
   amount: number;
 }
 
-export function parseFundsStatement(rows: string[][]): { moves: CapitalMove[]; skipped: number; balances: LedgerBalance[]; obligations: FoObligation[] } {
+export function parseFundsStatement(rows: string[][]): {
+  moves: CapitalMove[];
+  skipped: number;
+  balances: LedgerBalance[];
+  obligations: FoObligation[];
+  /** "Net settlement for Equity" per day: shares sold − bought (credit − debit). */
+  equity: FoObligation[];
+} {
   const hi = rows.findIndex((r) => r.some((c) => /posting_?date|^date$/i.test(c.trim().replace(/\s+/g, "_"))));
   if (hi < 0) throw new Error("This doesn't look like a Console funds statement (no posting date column)");
   const header = rows[hi].map((h) => h.trim().toLowerCase().replace(/\s+/g, "_"));
@@ -441,6 +451,8 @@ export function parseFundsStatement(rows: string[][]): { moves: CapitalMove[]; s
   const moves: CapitalMove[] = [];
   const byDay = new Map<string, number>();
   const fo = new Map<string, number>();
+  const eq = new Map<string, number>();
+  const blockedAt = new Map<string, number>();
   let opening: number | null = null;
   let blocked = 0; // margin blocked takes cash off the balance but it's still yours
   let skipped = 0;
@@ -458,16 +470,20 @@ export function parseFundsStatement(rows: string[][]): { moves: CapitalMove[]; s
     const debit = num(r[iDebit]);
     if (/margin (blocked|reversed)/.test(p)) blocked += debit - credit;
     if (/net obligation for equity f&o/.test(p)) fo.set(date, round2((fo.get(date) ?? 0) + credit - debit));
-    if (iBal >= 0 && r[iBal]?.trim()) byDay.set(date, round2(num(r[iBal]) + blocked));
+    else if (/net settlement for equity/.test(p)) eq.set(date, round2((eq.get(date) ?? 0) + credit - debit));
+    if (iBal >= 0 && r[iBal]?.trim()) {
+      byDay.set(date, round2(num(r[iBal]) + blocked));
+      blockedAt.set(date, round2(blocked));
+    }
     const receipt = type.includes("bank receipt") || /funds? added|pay ?in|deposit/.test(p);
     const payment = type.includes("bank payment") || /payout|withdraw/.test(p);
     if (receipt && credit > 0) moves.push({ date, amount: credit, note: part || "Added" });
     else if (payment && debit > 0) moves.push({ date, amount: -debit, note: part || "Withdrawal" });
   }
-  const balances = [...byDay.entries()].map(([date, cash]) => ({ date, cash }));
+  const balances: LedgerBalance[] = [...byDay.entries()].map(([date, cash]) => (blockedAt.get(date) ? { date, cash, blocked: blockedAt.get(date) } : { date, cash }));
   if (opening !== null && balances.length) balances.unshift({ date: prevDay(balances[0].date), cash: round2(opening) });
-  const obligations = [...fo.entries()].map(([date, amount]) => ({ date, amount }));
-  return { moves, skipped, balances, obligations };
+  const daily = (m: Map<string, number>) => [...m.entries()].map(([date, amount]) => ({ date, amount }));
+  return { moves, skipped, balances, obligations: daily(fo), equity: daily(eq) };
 }
 
 /** Newer uploads win for the same day. */
@@ -477,21 +493,27 @@ export function mergeObligations(a: FoObligation[], b: FoObligation[]): FoObliga
   return [...m.entries()].map(([date, amount]) => ({ date, amount })).sort((x, y) => x.date.localeCompare(y.date));
 }
 
-const foKey = (userId: string) => `tl_ledger_fo:${userId}`;
+const dailyKey = (kind: "fo" | "eq", userId: string) => `tl_ledger_${kind}:${userId}`;
 
-/** Stored F&O obligations as the map analyze() takes, or undefined when none. */
-export function loadObligations(userId: string): Map<string, number> | undefined {
+/** Stored daily ledger amounts (F&O obligations or equity settlements). */
+export function loadDaily(kind: "fo" | "eq", userId: string): FoObligation[] {
   try {
-    const xs: FoObligation[] = JSON.parse(localStorage.getItem(foKey(userId)) ?? "[]");
-    return xs.length ? new Map(xs.map((x) => [x.date, x.amount])) : undefined;
+    const xs: FoObligation[] = JSON.parse(localStorage.getItem(dailyKey(kind, userId)) ?? "[]");
+    return Array.isArray(xs) ? xs : [];
   } catch {
-    return undefined;
+    return [];
   }
 }
 
-export function saveObligations(userId: string, xs: FoObligation[]): void {
+/** Stored F&O obligations as the map analyze() takes, or undefined when none. */
+export function loadObligations(userId: string): Map<string, number> | undefined {
+  const xs = loadDaily("fo", userId);
+  return xs.length ? new Map(xs.map((x) => [x.date, x.amount])) : undefined;
+}
+
+export function saveDaily(kind: "fo" | "eq", userId: string, xs: FoObligation[]): void {
   try {
-    localStorage.setItem(foKey(userId), JSON.stringify(xs));
+    localStorage.setItem(dailyKey(kind, userId), JSON.stringify(xs));
   } catch {
     /* private mode */
   }
@@ -499,9 +521,9 @@ export function saveObligations(userId: string, xs: FoObligation[]): void {
 
 /** Newer uploads win for the same day. */
 export function mergeBalances(a: LedgerBalance[], b: LedgerBalance[]): LedgerBalance[] {
-  const m = new Map(a.map((x) => [x.date, x.cash]));
-  for (const x of b) m.set(x.date, x.cash);
-  return [...m.entries()].map(([date, cash]) => ({ date, cash })).sort((x, y) => x.date.localeCompare(y.date));
+  const m = new Map(a.map((x) => [x.date, x]));
+  for (const x of b) m.set(x.date, x);
+  return [...m.values()].sort((x, y) => x.date.localeCompare(y.date));
 }
 
 export function mergeMoves(a: CapitalMove[], b: CapitalMove[]): CapitalMove[] {
@@ -589,6 +611,15 @@ export interface CapitalFlow {
   now: number;
   /** Ledger only: fees and small differences not in trade P&L, so the cards add up. */
   other?: number;
+  /** Ledger only: shares sold − bought ("Net settlement for Equity"). */
+  stocks?: number;
+  /**
+   * Ledger only: F&O cash in the period that isn't P&L in it yet (or was P&L of an earlier
+   * period): premium of positions still open at the end, less those open at the start.
+   */
+  openTrades?: number;
+  /** Ledger only: margin still blocked at the end (part of `now`). */
+  blocked?: number;
   /** Capital at the end of each day that had a move or a closed trade. */
   series: { date: string; capital: number; move: number }[];
 }
@@ -624,6 +655,9 @@ export function ledgerCapitalFlow(opts: {
   dailyPnl: { date: string; pnl: number }[];
   from: string;
   to: string;
+  /** Daily F&O obligations and equity settlements from the statement, when stored. */
+  obligations?: FoObligation[];
+  equity?: FoObligation[];
 }): CapitalFlow & { pledged: number } {
   const { balances, moves, dailyPnl, from, to, today } = opts;
   const bal = [...balances].sort((a, b) => a.date.localeCompare(b.date));
@@ -647,6 +681,15 @@ export function ledgerCapitalFlow(opts: {
   const series = [{ date: from, capital: start, move: 0 }];
   for (const d of dates) series.push({ date: d, capital: capAt(d), move: inRange.filter((m) => m.date === d).reduce((s, m) => s + m.amount, 0) });
   const now = capAt(to);
-  const other = round2(now - (start + added - withdrawn - settled + settleDiff + pnl));
-  return { start, added: round2(added), withdrawn: round2(withdrawn), settled: round2(settled), settleDiff: round2(settleDiff), pnl: round2(pnl), now, series, pledged: round2(pledged), other };
+  const sumIn = (xs: FoObligation[] | undefined) => (xs ?? []).filter((x) => x.date >= from && x.date <= to).reduce((s, x) => s + x.amount, 0);
+  const stocks = round2(sumIn(opts.equity));
+  // F&O cash the statement booked in the period vs trade P&L closed in it. Only over the days
+  // the statement covers, so a missing statement never turns P&L into a difference here.
+  const lastOb = opts.obligations?.length ? opts.obligations.reduce((m, x) => (x.date > m ? x.date : m), "") : "";
+  const covered = (d: string) => d <= lastOb && (balances[0]?.date ?? "9") <= d;
+  const openTrades = lastOb ? round2(sumIn(opts.obligations) - pnlDays.filter((d) => covered(d.date)).reduce((s, d) => s + d.pnl, 0)) : 0;
+  let blocked = 0;
+  for (const b of bal) if (b.date <= to) blocked = b.blocked ?? 0;
+  const other = round2(now - (start + added - withdrawn - settled + settleDiff + pnl + stocks + openTrades));
+  return { start, added: round2(added), withdrawn: round2(withdrawn), settled: round2(settled), settleDiff: round2(settleDiff), pnl: round2(pnl), now, series, pledged: round2(pledged), other, stocks, openTrades, blocked: round2(blocked) };
 }

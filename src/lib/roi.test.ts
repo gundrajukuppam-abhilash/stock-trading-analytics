@@ -109,9 +109,10 @@ describe("funds statement", () => {
     expect(r.skipped).toBe(0);
     expect(r.moves.map((m) => m.amount)).toEqual([-98000, 50000]);
     expect(r.obligations).toEqual([{ date: "2026-06-02", amount: -2000 }]);
+    expect(r.balances.find((b) => b.date === "2026-06-02")?.blocked).toBe(30000);
     expect(r.balances).toEqual([
       { date: "2026-06-01", cash: 100000 },
-      { date: "2026-06-02", cash: 98000 },
+      { date: "2026-06-02", cash: 98000, blocked: 30000 },
       { date: "2026-06-03", cash: 98000 },
       { date: "2026-06-05", cash: 0 },
       { date: "2026-06-06", cash: 50000 },
@@ -122,6 +123,25 @@ describe("funds statement", () => {
     expect(f.settled).toBe(98000); // only half came back, so it stays a settlement
     // Today's cash is the last balance plus later P&L; the rest of today's capital is pledged.
     expect(f.pledged).toBe(450000 - 51000);
+  });
+  it("splits share buys and open F&O premium out of fees", () => {
+    const rows = [
+      ["particulars", "posting_date", "cost_center", "voucher_type", "debit", "credit", "net_balance"],
+      ["Opening Balance", "", "", "", "", "", "100000"],
+      ["Net obligation for Equity F&O", "2026-06-29", "", "Book Voucher", "0", "500", "100500"],
+      ["Net settlement for Equity with settlement number: 1", "2026-06-30", "", "Book Voucher", "40000", "0", "60500"],
+      ["AMC for Demat Account", "2026-06-30", "", "Journal Entry", "88.5", "0", "60411.5"],
+      ["Span margin blocked for NSE F&O", "2026-06-30", "", "Delivery Voucher", "10000", "0", "50411.5"],
+    ];
+    const r = parseFundsStatement(rows);
+    expect(r.equity).toEqual([{ date: "2026-06-30", amount: -40000 }]);
+    // Sold a spread for +500 premium; it closes next month, so no P&L yet.
+    const f = ledgerCapitalFlow({ balances: r.balances, capitalToday: 60411.5, today: "2026-06-30", moves: [], dailyPnl: [], from: "2026-06-29", to: "2026-06-30", obligations: r.obligations, equity: r.equity });
+    expect(f.stocks).toBe(-40000);
+    expect(f.openTrades).toBe(500);
+    expect(f.other).toBe(-88.5);
+    expect(f.blocked).toBe(10000);
+    expect(f.now).toBe(60411.5);
   });
 
   it("nets Zerodha settlements against money added back, and same-day in-and-out", () => {
