@@ -691,3 +691,6 @@ select { height: 36px; border: 1px solid var(--border-2); border-radius: 10px; b
 .ins-bar i.down { background: var(--loss); }
 .ins-v, .ins-w { text-align: right; }
 .ins-all { display: flex; justify-content: space-between; align-items: center; color: var(--text); font: inherit; font-size: 14px; cursor: pointer; text-align: left; padding: 14px 18px; }
+.file-hidden { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; pointer-events: none; }
+.chip-label { display: inline-flex; align-items: center; }
+.roi-note { font-weight: 500; }

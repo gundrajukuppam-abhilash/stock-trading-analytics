@@ -4,9 +4,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { analyze, type GroupStat } from "@/lib/analytics";
 import { fmtDate, fmtMonth, inr, inrSigned, pct, pnlClass } from "@/lib/format";
 import { istDate } from "@/lib/instruments";
+import { SHEET_ACCEPT, readSheetFile } from "@/lib/read-sheet-file";
 import type { KiteMargins } from "@/lib/kite";
 import { type CapitalMove, type Position, capitalFlow, mergeMoves, parseFundsStatement, roiOf, roiReport } from "@/lib/roi";
-import { parseCsv } from "@/lib/tradebook";
 import type { RoundTrip, Trade } from "@/lib/types";
 import { CapitalChart, GroupBars, RoiCurve, RoiDrawdown } from "./charts";
 import { useTraderSettings } from "./CallPlanCard";
@@ -163,13 +163,15 @@ export default function AnalysisTab({
     let added: CapitalMove[] = [];
     let skipped = 0;
     for (const f of files) {
-      const r = parseFundsStatement(parseCsv((await f.text()).replace(/^\uFEFF/, "")));
+      const r = parseFundsStatement(await readSheetFile(f));
       added = added.concat(r.moves);
       skipped += r.skipped;
     }
+    if (added.length === 0) throw new Error("Upload failed: no deposits or withdrawals found. Use Console → Funds → Statement → Download CSV or XLSX.");
     const merged = mergeMoves(moves, added);
     setMoves(merged);
-    return `Found ${merged.length - moves.length} new additions/withdrawals${skipped ? `, skipped ${skipped} rows` : ""}.`;
+    const n = merged.length - moves.length;
+    return `Uploaded ✓ ${n} new addition${n === 1 ? "" : "s"}/withdrawal${n === 1 ? "" : "s"} added${added.length > n ? ` (${added.length - n} already here)` : ""}${skipped ? `, ${skipped} rows skipped` : ""}.`;
   };
 
   const run = async (fn: () => Promise<string>) => {
@@ -424,8 +426,8 @@ function DataBar({
   };
   return (
     <div className="card roi-data">
-      <input ref={tIn} type="file" accept=".csv,text/csv" multiple hidden onChange={pick(tIn, onTrades)} />
-      <input ref={fIn} type="file" accept=".csv,text/csv" multiple hidden onChange={pick(fIn, onFunds)} />
+      <input ref={tIn} id="roi-trade-file" className="file-hidden" type="file" accept={SHEET_ACCEPT} multiple onChange={pick(tIn, onTrades)} />
+      <input ref={fIn} id="roi-funds-file" className="file-hidden" type="file" accept={SHEET_ACCEPT} multiple onChange={pick(fIn, onFunds)} />
       <div className="roi-data-item small">
         <span className={tradeRange ? "pos" : "muted"}>{tradeRange ? "✓" : "○"}</span> <strong>Trades</strong>{" "}
         {tradeRange ? `${fmtDate(tradeRange[0])} – ${fmtDate(tradeRange[1])} · ${trades.toLocaleString("en-IN")} fills` : "none yet"}
@@ -437,12 +439,12 @@ function DataBar({
         <span className="muted"> · for additions and withdrawals</span>
       </div>
       <div className="roi-data-btns">
-        <button className="chip" onClick={() => tIn.current?.click()}>
+        <label className="chip chip-label" htmlFor="roi-trade-file">
           Upload tradebook
-        </button>
-        <button className="chip" onClick={() => fIn.current?.click()}>
+        </label>
+        <label className="chip chip-label" htmlFor="roi-funds-file">
           Upload funds statement
-        </button>
+        </label>
         {onFetch && (
           <button className="chip" onClick={onFetch} disabled={fetching}>
             {fetching ? "Fetching…" : "Fetch today from Kite"}
@@ -454,13 +456,13 @@ function DataBar({
           </button>
         )}
       </div>
-      {note ? <div className={`small ${note.ok ? "muted" : "neg"}`}>{note.text}</div> : null}
+      {note ? <div className={`small roi-note ${note.ok ? "pos" : "neg"}`} role="status">{note.text}</div> : null}
       <div className="muted small roi-help">
         <div>
-          <strong>Tradebook:</strong> console.zerodha.com → Reports → Tradebook → pick segment (Equity / F&amp;O) and dates → View → Download CSV.
+          <strong>Tradebook:</strong> console.zerodha.com → Reports → Tradebook → pick segment (Equity / F&amp;O) and dates → View → Download CSV or XLSX.
         </div>
         <div>
-          <strong>Funds statement:</strong> console.zerodha.com → Funds → Statement → Segment: Equity → pick dates → View → Download CSV. On the Kite app: profile
+          <strong>Funds statement:</strong> console.zerodha.com → Funds → Statement → Segment: Equity → pick dates → View → Download CSV or XLSX. On the Kite app: profile
           icon → Funds → View statement → dates → Search → Download CSV.
         </div>
       </div>

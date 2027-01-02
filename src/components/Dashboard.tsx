@@ -4,7 +4,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { demoOverview, demoTrades } from "@/lib/demo";
 import { fromKiteTrades } from "@/lib/kite-adapters";
 import type { KiteHolding, KiteMargins, KiteOrder, KitePosition, KiteProfile, KiteTrade } from "@/lib/kite";
-import { mergeTrades, parseConsoleTradebook } from "@/lib/tradebook";
+import { mergeTrades, parseTradebookRows } from "@/lib/tradebook";
+import { readSheetFile } from "@/lib/read-sheet-file";
 import type { Trade } from "@/lib/types";
 import HomeTab, { Lock, type Mode } from "./HomeTab";
 import AlgoTab from "./AlgoTab";
@@ -124,29 +125,44 @@ export default function Dashboard({
     setLoaded(true);
   }, [demo, userId]);
 
-  const saveUploaded = (trades: Trade[]) => {
+  /** Returns false when the browser had no room to keep them. */
+  const saveUploaded = (trades: Trade[]): boolean => {
     setUploaded(trades);
-    if (!demo) {
-      try {
-        localStorage.setItem(storageKey(userId), JSON.stringify(trades));
-      } catch {
-        /* quota exceeded — keep in memory for this visit */
-      }
+    if (demo) return true;
+    try {
+      localStorage.setItem(storageKey(userId), JSON.stringify(trades));
+      return true;
+    } catch {
+      return false; // quota exceeded: keep in memory for this visit
     }
   };
 
   const handleFiles = async (files: File[]): Promise<string> => {
     let added: Trade[] = [];
     let skipped = 0;
+    const failed: string[] = [];
     for (const f of files) {
-      const parsed = parseConsoleTradebook(await f.text());
-      added = added.concat(parsed.trades);
-      skipped += parsed.skipped;
+      try {
+        const parsed = parseTradebookRows(await readSheetFile(f));
+        if (parsed.trades.length === 0) throw new Error("no trades found in it");
+        added = added.concat(parsed.trades);
+        skipped += parsed.skipped;
+      } catch (e) {
+        failed.push(`${f.name}: ${e instanceof Error ? e.message : "could not read it"}`);
+      }
     }
+    if (added.length === 0) throw new Error(`Upload failed. ${failed.join(" · ")}`);
     const merged = mergeTrades(uploaded, added);
     const newCount = merged.length - uploaded.length;
-    saveUploaded(merged);
-    return `Added ${newCount} new trades${merged.length - newCount > 0 && added.length > newCount ? ` (${added.length - newCount} duplicates ignored)` : ""}${skipped ? `, skipped ${skipped} unreadable rows` : ""}.`;
+    if (!saveUploaded(merged)) failed.push("Browser storage is full, so these trades will be gone after a reload");
+    const dup = added.length - newCount;
+    return (
+      `Uploaded ✓ ${newCount} new trade${newCount === 1 ? "" : "s"} added` +
+      (dup > 0 ? ` (${dup} already here)` : "") +
+      (skipped ? `, ${skipped} rows skipped` : "") +
+      "." +
+      (failed.length ? ` Not read: ${failed.join(" · ")}` : "")
+    );
   };
 
   const allTrades = useMemo(

@@ -5,6 +5,7 @@ import { analyze } from "@/lib/analytics";
 import { fmtDate, inrSigned, pnlClass } from "@/lib/format";
 import { type Bucket, type Finding, buildInsightsFrom } from "@/lib/insights";
 import { istDate } from "@/lib/instruments";
+import { SHEET_ACCEPT } from "@/lib/read-sheet-file";
 import type { Trade } from "@/lib/types";
 import TradesTab from "./TradesTab";
 
@@ -69,10 +70,11 @@ export default function InsightsTab({
       <div className="card roi-data">
         <input
           ref={fileIn}
+          id="ins-trade-file"
+          className="file-hidden"
           type="file"
-          accept=".csv,text/csv"
+          accept={SHEET_ACCEPT}
           multiple
-          hidden
           onChange={(e) => {
             if (e.target.files?.length) upload([...e.target.files]);
             e.target.value = "";
@@ -90,9 +92,9 @@ export default function InsightsTab({
           <span className="muted">{demo ? " (sample)" : " · same trades as P&L"}</span>
         </div>
         <div className="roi-data-btns">
-          <button className="chip" onClick={() => fileIn.current?.click()}>
+          <label className="chip chip-label" htmlFor="ins-trade-file">
             Upload tradebook
-          </button>
+          </label>
           {onFetch && (
             <button
               className="chip"
@@ -113,7 +115,7 @@ export default function InsightsTab({
             </button>
           )}
         </div>
-        {note ? <div className={`small ${note.ok ? "muted" : "neg"}`}>{note.text}</div> : null}
+        {note ? <div className={`small roi-note ${note.ok ? "pos" : "neg"}`} role="status">{note.text}</div> : null}
         <div className="muted small">
           Kite only gives today&apos;s trades. For older ones: console.zerodha.com → Reports → Tradebook → F&amp;O → dates → Download CSV.
         </div>
