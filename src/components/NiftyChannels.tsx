@@ -1134,10 +1134,12 @@ export default function NiftyChannels({ funds = null, headless = false, onSummar
             Middle line
           </span>
           {(planCtx || frameCtx) && (
-            <label className="plan-lines-toggle">
-              <input type="checkbox" checked={planOnChart} onChange={(e) => setPlanOnChart(e.target.checked)} />
-              Strategy levels · {STRATEGIES.find((x) => x.id === strategy)?.label}
-            </label>
+            <span className="plan-lines-toggle">
+              {planOnChart && <span className="muted small">Showing: {STRATEGIES.find((x) => x.id === strategy)?.label}</span>}
+              <button className="chip plan-chip" aria-pressed={planOnChart} onClick={() => setPlanOnChart(!planOnChart)}>
+                {planOnChart ? "Hide strategy levels" : "Show strategy levels"}
+              </button>
+            </span>
           )}
         </div>
         {brokenDrawn > 0 && <div className="muted small" style={{ marginTop: 6 }}>A channel you drew starts before this data — draw it again.</div>}
