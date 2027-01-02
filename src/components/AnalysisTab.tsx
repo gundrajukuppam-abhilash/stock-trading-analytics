@@ -6,7 +6,7 @@ import { fmtDate, fmtMonth, inr, inrSigned, pct, pnlClass } from "@/lib/format";
 import { istDate } from "@/lib/instruments";
 import { SHEET_ACCEPT, readSheetFile } from "@/lib/read-sheet-file";
 import type { KiteMargins } from "@/lib/kite";
-import { type CapitalMove, type FoObligation, loadObligations, mergeObligations, saveObligations, type LedgerBalance, type NettedMove, type Position, capitalFlow, ledgerCapitalFlow, mergeBalances, mergeMoves, netCapitalMoves, openLegs, parseFundsStatement, peakUsedBetween, roiOf, roiReport } from "@/lib/roi";
+import { type CapitalMove, type FoObligation, loadDaily, mergeObligations, saveDaily, type LedgerBalance, type NettedMove, type Position, capitalFlow, ledgerCapitalFlow, mergeBalances, mergeMoves, netCapitalMoves, openLegs, parseFundsStatement, peakUsedBetween, roiOf, roiReport } from "@/lib/roi";
 import type { RoundTrip, Trade } from "@/lib/types";
 import { CapitalChart, GroupBars, RoiCurve, RoiDrawdown } from "./charts";
 import { useTraderSettings } from "./CallPlanCard";
@@ -112,9 +112,10 @@ export default function AnalysisTab({
 
   // The funds statement's daily F&O obligations carry Zerodha's actual charges.
   const [obligations, setObligations] = useState<FoObligation[]>([]);
+  const [equity, setEquity] = useState<FoObligation[]>([]);
   useEffect(() => {
-    const m = loadObligations(userId);
-    setObligations(m ? [...m.entries()].map(([date, amount]) => ({ date, amount })) : []);
+    setObligations(loadDaily("fo", userId));
+    setEquity(loadDaily("eq", userId));
   }, [userId]);
   const foMap = useMemo(() => (obligations.length ? new Map(obligations.map((x) => [x.date, x.amount])) : undefined), [obligations]);
   const matched = useMemo(() => analyze(trades, undefined, foMap), [trades, foMap]);
@@ -170,11 +171,11 @@ export default function AnalysisTab({
   // Capital is known today; walk back through deposits, withdrawals and P&L to the period's end.
   const flow = useMemo(() => {
     // With a ledger: its own daily cash balance (margin blocked added back). Pledges are shown apart.
-    if (balances.length) return ledgerCapitalFlow({ balances, capitalToday: capital.amount, today: today0, moves, dailyPnl, from: flowFrom, to });
+    if (balances.length) return ledgerCapitalFlow({ balances, capitalToday: capital.amount, today: today0, moves, dailyPnl, from: flowFrom, to, obligations, equity });
     const all = capitalFlow(capital.amount, moves, dailyPnl, flowFrom, today0);
     const atEnd = [...all.series].reverse().find((x) => x.date <= to)?.capital ?? all.start;
     return capitalFlow(atEnd, moves, dailyPnl, flowFrom, to);
-  }, [capital.amount, moves, dailyPnl, flowFrom, to, today0, balances]);
+  }, [capital.amount, moves, dailyPnl, flowFrom, to, today0, balances, obligations, equity]);
   /** The account's capital during the period: its highest level then (not today's). */
   const periodCapital = Math.max(...flow.series.filter((x) => x.date >= (from || flowFrom)).map((x) => x.capital), flow.now);
 
@@ -185,25 +186,34 @@ export default function AnalysisTab({
     let added: CapitalMove[] = [];
     let bals: LedgerBalance[] = [];
     let fo: FoObligation[] = [];
+    let eq: FoObligation[] = [];
     let skipped = 0;
     for (const f of files) {
       const r = parseFundsStatement(await readSheetFile(f));
       added = added.concat(r.moves);
       bals = mergeBalances(bals, r.balances);
       fo = mergeObligations(fo, r.obligations);
+      eq = mergeObligations(eq, r.equity);
       skipped += r.skipped;
     }
     if (bals.length) setBalances(mergeBalances(balances, bals));
+    // Saved even when every deposit/withdrawal is already here (a repeat upload).
     if (fo.length) {
       const all = mergeObligations(obligations, fo);
-      saveObligations(userId, all);
+      saveDaily("fo", userId, all);
       setObligations(all);
+    }
+    if (eq.length) {
+      const all = mergeObligations(equity, eq);
+      saveDaily("eq", userId, all);
+      setEquity(all);
     }
     if (added.length === 0) throw new Error("Upload failed: no deposits or withdrawals found. Use Console → Funds → Statement → Download CSV or XLSX.");
     const merged = mergeMoves(moves, added);
     setMoves(merged);
     const n = merged.length - moves.length;
-    return `Uploaded ✓ ${n} new addition${n === 1 ? "" : "s"}/withdrawal${n === 1 ? "" : "s"} added${added.length > n ? ` (${added.length - n} already here)` : ""}${skipped ? `, ${skipped} rows skipped` : ""}.`;
+    const charges = fo.length ? ` Zerodha's actual F&O charges read for ${fo.length} day${fo.length === 1 ? "" : "s"}.` : "";
+    return `Uploaded ✓ ${n} new addition${n === 1 ? "" : "s"}/withdrawal${n === 1 ? "" : "s"} added${added.length > n ? ` (${added.length - n} already here)` : ""}${skipped ? `, ${skipped} rows skipped` : ""}.${charges}`;
   };
 
   const run = async (fn: () => Promise<string>) => {
@@ -229,6 +239,7 @@ export default function AnalysisTab({
         trades={trades.length}
         tradeRange={tradeDates.length ? [tradeDates[0], tradeDates[tradeDates.length - 1]] : null}
         fundsRange={moveDates.length ? [moveDates[0], moveDates[moveDates.length - 1]] : null}
+        chargesFrom={obligations.length ? "statement" : balances.length || moves.length ? "stale" : "estimate"}
         note={note}
         fetching={fetching}
         onTrades={(f) => run(() => onTradeFiles(f))}
@@ -247,6 +258,11 @@ export default function AnalysisTab({
           if (confirm("Remove all uploaded tradebooks and funds statements from this browser?")) {
             onClear();
             setMoves([]);
+            setBalances([]);
+            saveDaily("fo", userId, []);
+            saveDaily("eq", userId, []);
+            setObligations([]);
+            setEquity([]);
           }
         }}
       />
@@ -433,6 +449,7 @@ function DataBar({
   trades,
   tradeRange,
   fundsRange,
+  chargesFrom,
   note,
   fetching,
   onTrades,
@@ -444,6 +461,8 @@ function DataBar({
   trades: number;
   tradeRange: [string, string] | null;
   fundsRange: [string, string] | null;
+  /** statement: Zerodha's actual charges; stale: statement saved before they were read. */
+  chargesFrom: "statement" | "stale" | "estimate";
   note: { ok: boolean; text: string } | null;
   fetching: boolean;
   onTrades: (f: File[]) => void;
@@ -471,6 +490,16 @@ function DataBar({
         {fundsRange ? `${fmtDate(fundsRange[0])} – ${fmtDate(fundsRange[1])}` : "not uploaded"}
         <span className="muted"> · for additions and withdrawals</span>
       </div>
+      {!demo && (
+        <div className="roi-data-item small">
+          <span className={chargesFrom === "statement" ? "pos" : "neg"}>{chargesFrom === "statement" ? "✓" : "!"}</span> <strong>Charges</strong>{" "}
+          {chargesFrom === "statement"
+            ? "Zerodha's actual, from the funds statement"
+            : chargesFrom === "stale"
+              ? "estimated. Upload the funds statement again to use Zerodha's actual charges."
+              : "estimated until a funds statement is uploaded"}
+        </div>
+      )}
       <div className="roi-data-btns">
         <label className="chip chip-label" htmlFor="roi-trade-file">
           Upload tradebook
@@ -779,6 +808,8 @@ function FlowSum({ flow, ended }: { flow: ReturnType<typeof capitalFlow>; ended:
     { label: "Settlement difference", sub: "settled vs added back", v: r(flow.settleDiff), show: !!r(flow.settleDiff) },
     { label: "Settled to bank by Zerodha", sub: "not added back yet", v: -r(flow.settled), show: !!r(flow.settled) },
     { label: "Trading P&L", v: r(flow.pnl), show: true },
+    { label: "Stocks bought / sold (net)", v: r(flow.stocks ?? 0), show: !!r(flow.stocks ?? 0) },
+    { label: "Open F&O positions", sub: "premium in cash now, P&L when closed", v: r(flow.openTrades ?? 0), show: !!r(flow.openTrades ?? 0) },
   ];
   const end = r(flow.now);
   const start = r(flow.start);
@@ -806,7 +837,10 @@ function FlowSum({ flow, ended }: { flow: ReturnType<typeof capitalFlow>; ended:
           </div>
         ))}
       <div className="roi-sum-row roi-sum-total" role="row">
-        <span>= {ended ? "Ended with" : "Capital now"}</span>
+        <span>
+          = {ended ? "Ended with" : "Capital now"}
+          {r(flow.blocked ?? 0) ? <span className="muted small"> · incl. {inr(r(flow.blocked ?? 0))} margin blocked</span> : null}
+        </span>
         <span className="num">{inr(end)}</span>
       </div>
     </div>
