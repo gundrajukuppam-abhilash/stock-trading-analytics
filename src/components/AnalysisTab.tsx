@@ -693,11 +693,27 @@ function CapitalMoves({
   const netted = useMemo(() => netCapitalMoves(moves), [moves]);
   const rows: NettedMove[] = showAll
     ? moves.map((m) => ({ ...m, kind: m.amount > 0 ? "add" : /auto-?settled|settlement|transferred back/i.test(m.note) ? "settled" : "withdraw" }))
-    : netted.list.filter((m) => Math.abs(m.amount) >= 1);
-  const PAGE = 8;
-  const pages = Math.max(1, Math.ceil(rows.length / PAGE));
-  const [pageRaw, setPage] = useState(0);
-  const page = Math.min(pageRaw, pages - 1); // stays in range when the period changes
+    : netted.list;
+  // Moves grouped by month, newest first; each month expands to its entries and settlements.
+  const settles = useMemo(() => settlementRows(moves), [moves]);
+  const months = useMemo(() => {
+    const keys = [...new Set([...rows.map((m) => m.date.slice(0, 7)), ...settles.map((x) => x.date.slice(0, 7))])].sort().reverse();
+    return keys.map((month) => {
+      const entries = rows.filter((m) => m.date.startsWith(month) && (showAll || (m.kind !== "settled" && m.kind !== "settleDiff")));
+      const st = showAll ? [] : settles.filter((x) => x.date.startsWith(month));
+      const net = rows.filter((m) => m.date.startsWith(month));
+      return {
+        month,
+        entries: [...entries].reverse(),
+        settles: st,
+        added: net.filter((m) => m.kind === "add").reduce((a, m) => a + m.amount, 0),
+        withdrawn: -net.filter((m) => m.kind === "withdraw").reduce((a, m) => a + m.amount, 0),
+        settleDiff: settles.filter((x) => x.date.startsWith(month)).reduce((a, x) => a + x.diff, 0),
+      };
+    });
+  }, [rows, settles, showAll]);
+  const [openRaw, setOpen] = useState<Record<string, boolean>>({});
+  const isOpen = (m: string, i: number) => openRaw[m] ?? i === 0; // newest month starts open
   const [date, setDate] = useState(todayIst);
   const [amt, setAmt] = useState("");
   const [kind, setKind] = useState<"add" | "withdraw">("add");
@@ -708,7 +724,6 @@ function CapitalMoves({
         <span className="muted small">Additions and withdrawals don&apos;t change ROI</span>
       </div>
       <FlowSum flow={flow} ended={ended} />
-      <Settlements moves={moves} />
       {flow.pledged ? (
         <div className="roi-flow-apart">
           <Mini label="Pledged holdings (today)" value={inr(flow.pledged)} sub="not part of the sum" />
@@ -752,47 +767,68 @@ function CapitalMoves({
         )}
         <div>
           <div className="roi-moves-head">
-            <span className="muted small">Moves{rows.length ? ` (${rows.length})` : ""}</span>
+            <span className="muted small">By month</span>
             {netted.hidden.length > 0 && (
               <button className="chip small" onClick={() => setShowAll(!showAll)} aria-pressed={showAll}>
-                {showAll ? "Hide settlements" : `Show settlements (${netted.hidden.length})`}
+                {showAll ? "Net settlements" : `Show every row (${netted.hidden.length})`}
               </button>
             )}
           </div>
-          {rows.length === 0 ? (
+          {months.length === 0 ? (
             <div className="muted small" style={{ padding: "10px 0" }}>
               None in this period. Upload your funds statement or add one.
             </div>
           ) : (
-            [...rows]
-              .reverse()
-              .slice(page * PAGE, page * PAGE + PAGE)
-              .map((m, i) => (
-                <div key={`${m.date}${m.amount}${m.note}${i}`} className="roi-move">
-                  <span>
-                    {fmtDate(m.date)} <span className="muted small">· {moveLabel(m)}</span>
-                  </span>
-                  <span className={`num ${pnlClass(m.amount)}`}>
-                    {inrSigned(m.amount)}
-                    <button className="roi-x" aria-label={`Remove ${fmtDate(m.date)} ${inrSigned(m.amount)}`} onClick={() => onRemove(m.parts ?? [moves.find((x) => x.date === m.date && x.amount === m.amount && x.note === m.note) ?? m])}>
-                      ×
-                    </button>
-                  </span>
+            months.map((g, gi) => {
+              const open = isOpen(g.month, gi);
+              const count = g.entries.length + g.settles.length;
+              return (
+                <div key={g.month} className={`roi-mgroup${open ? " open" : ""}`}>
+                  <button className="roi-mgroup-head" aria-expanded={open} onClick={() => setOpen({ ...openRaw, [g.month]: !open })}>
+                    <span className="roi-mgroup-title">
+                      <span className="roi-caret">{open ? "▾" : "▸"}</span> {fmtMonth(g.month)}
+                      <span className="muted small"> · {count}</span>
+                    </span>
+                    <span className="roi-mgroup-tot num small">
+                      {g.added ? <span className="pos">+{inr(Math.round(g.added))}</span> : null}
+                      {g.withdrawn ? <span className="neg">−{inr(Math.round(g.withdrawn))}</span> : null}
+                      {!showAll && Math.round(g.settleDiff) ? <span className="muted">settle {inrSigned(Math.round(g.settleDiff))}</span> : null}
+                      {!g.added && !g.withdrawn && !Math.round(g.settleDiff) ? <span className="muted">{inr(0)}</span> : null}
+                    </span>
+                  </button>
+                  {open && (
+                    <div className="roi-mgroup-body">
+                      {g.settles.map((x) => (
+                        <div key={x.date} className="roi-settle-row">
+                          <div className="roi-move">
+                            <span>
+                              {fmtDate(x.date)} <span className="muted small">· Zerodha settlement</span>
+                            </span>
+                            <span className={`num ${pnlClass(Math.round(x.diff))}`}>{Math.round(x.diff) ? inrSigned(Math.round(x.diff)) : inr(0)}</span>
+                          </div>
+                          <div className="muted small roi-settle-detail">
+                            Sent to bank {inr(Math.round(x.sent))} · {x.back ? `added back ${inr(Math.round(x.back))} on ${x.backDates.map(fmtDate).join(", ")}` : "not added back yet"}
+                          </div>
+                        </div>
+                      ))}
+                      {g.entries.map((m, i) => (
+                        <div key={`${m.date}${m.amount}${m.note}${i}`} className="roi-move">
+                          <span>
+                            {fmtDate(m.date)} <span className="muted small">· {moveLabel(m)}</span>
+                          </span>
+                          <span className={`num ${pnlClass(m.amount)}`}>
+                            {inrSigned(m.amount)}
+                            <button className="roi-x" aria-label={`Remove ${fmtDate(m.date)} ${inrSigned(m.amount)}`} onClick={() => onRemove(m.parts ?? [moves.find((x) => x.date === m.date && x.amount === m.amount && x.note === m.note) ?? m])}>
+                              ×
+                            </button>
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
-              ))
-          )}
-          {pages > 1 && (
-            <div className="roi-pager small">
-              <button className="chip" disabled={page === 0} onClick={() => setPage(page - 1)} aria-label="Newer moves">
-                ‹ Newer
-              </button>
-              <span className="muted">
-                {page * PAGE + 1}–{Math.min(rows.length, page * PAGE + PAGE)} of {rows.length}
-              </span>
-              <button className="chip" disabled={page >= pages - 1} onClick={() => setPage(page + 1)} aria-label="Older moves">
-                Older ›
-              </button>
-            </div>
+              );
+            })
           )}
           {adding ? (
             <form
@@ -855,55 +891,6 @@ function TradeList({ title, list, empty }: { title: string; list: Position[]; em
 const PREV_LABEL: Record<string, string> = { today: "Day before", week: "Last week", month: "Last month", fy: "Last FY" };
 
 /** Capital moves as a sum that adds up exactly in the rounded rupees shown. */
-/** Zerodha's settlements in the period, one row each, with what was added back. */
-function Settlements({ moves }: { moves: CapitalMove[] }) {
-  const rows = useMemo(() => settlementRows(moves), [moves]);
-  if (!rows.length) return null;
-  const sum = (k: "sent" | "back" | "diff") => rows.reduce((s, r) => s + Math.round(r[k]), 0);
-  const signed = (v: number) => (v === 0 ? inr(0) : `${v > 0 ? "+" : "−"}${inr(Math.abs(v))}`);
-  return (
-    <div className="roi-settle">
-      <div className="muted small roi-settle-title">Zerodha settlements</div>
-      <table className="roi-settle-table">
-        <thead>
-          <tr>
-            <th>Month</th>
-            <th className="num">Sent to bank</th>
-            <th className="num">Added back</th>
-            <th className="num">Diff</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r) => (
-            <tr key={r.date}>
-              <td>
-                {fmtMonth(r.date.slice(0, 7))}
-                <div className="muted small">{fmtDate(r.date)}</div>
-              </td>
-              <td className="num">{inr(Math.round(r.sent))}</td>
-              <td className="num">
-                {r.back ? inr(Math.round(r.back)) : <span className="muted">not yet</span>}
-                {r.backDates.length ? <div className="muted small">{r.backDates.map(fmtDate).join(", ")}</div> : null}
-              </td>
-              <td className={`num ${pnlClass(Math.round(r.diff))}`}>{signed(Math.round(r.diff))}</td>
-            </tr>
-          ))}
-        </tbody>
-        {rows.length > 1 && (
-          <tfoot>
-            <tr>
-              <td>Total</td>
-              <td className="num">{inr(sum("sent"))}</td>
-              <td className="num">{inr(sum("back"))}</td>
-              <td className={`num ${pnlClass(sum("diff"))}`}>{signed(sum("diff"))}</td>
-            </tr>
-          </tfoot>
-        )}
-      </table>
-    </div>
-  );
-}
-
 const PERIOD_NAME: Record<Period, string> = { today: "Today", week: "This week", month: "This month", fy: "This FY", all: "All time", custom: "Custom" };
 
 function FlowSum({ flow, ended }: { flow: ReturnType<typeof capitalFlow>; ended: boolean }) {
