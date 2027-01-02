@@ -14,7 +14,13 @@ export interface MatchResult {
   unmatchedSells: OpenLot[];
 }
 
-export function matchTrades(trades: Trade[]): MatchResult {
+/**
+ * The funds statement's daily "Net obligation for Equity F&O" (credit − debit): F&O sell value
+ * − buy value − that day's actual charges. Where it covers a day, charges come from it.
+ */
+export type LedgerObligations = Map<string, number>;
+
+export function matchTrades(trades: Trade[], ledger?: LedgerObligations): MatchResult {
   const sorted = [...trades].sort((a, b) => a.time.localeCompare(b.time));
   // Brokerage is per executed order: share each order's brokerage across its fills by quantity.
   const orders: Orders = new Map();
@@ -25,6 +31,7 @@ export function matchTrades(trades: Trade[]): MatchResult {
     o.value += t.quantity * t.price;
     orders.set(k, o);
   }
+  const factor = ledger?.size ? dayFactors(sorted, orders, ledger) : undefined;
   const lastDate = sorted.length ? istDate(sorted[sorted.length - 1].time) : "";
   const books = new Map<string, OpenLot[]>();
   const roundTrips: RoundTrip[] = [];
@@ -45,7 +52,7 @@ export function matchTrades(trades: Trade[]): MatchResult {
     while (remaining > 0 && lots.length && lots[0].direction === closing) {
       const lot = lots[0];
       const qty = Math.min(remaining, lot.quantity);
-      roundTrips.push(makeRoundTrip(lot, t, qty, orders));
+      roundTrips.push(makeRoundTrip(lot, t, qty, orders, factor));
       lot.quantity -= qty;
       remaining -= qty;
       if (lot.quantity === 0) lots.shift();
@@ -82,7 +89,48 @@ function flushStaleShorts(lots: OpenLot[], today: string, out: OpenLot[]) {
 type Orders = Map<string, { qty: number; value: number }>;
 const orderKey = (t: Trade) => `${t.symbol}|${t.orderId || t.tradeId || t.time}`;
 
-function makeRoundTrip(lot: OpenLot, exit: Trade, quantity: number, orders?: Orders): RoundTrip {
+/** Estimated charges on one side (buy or sell) of `qty` units from one order. */
+function sideCharges(p: { symbol: string; segment: Trade["segment"]; side: "BUY" | "SELL"; price: number; qty: number; order?: string; date: string; intraday: boolean }, orders: Orders): number {
+  const instrument = instrumentType(p.symbol, p.segment);
+  const o = p.order ? orders.get(p.order) : undefined;
+  const value = p.price * p.qty;
+  const brokerage = o && o.qty > 0 ? (orderBrokerage({ instrument, intraday: p.intraday }, o.value) * p.qty) / o.qty : undefined;
+  return estimateCharges({
+    instrument,
+    intraday: p.intraday,
+    segment: p.segment,
+    buyValue: p.side === "BUY" ? value : 0,
+    sellValue: p.side === "SELL" ? value : 0,
+    brokerage: brokerage ?? (instrument === "OPTION" ? 20 : undefined),
+    date: p.date,
+  });
+}
+
+/**
+ * Per day, actual F&O charges ÷ estimated ones. Actual = that day's F&O sell − buy value −
+ * the ledger's net obligation. Days where that looks wrong (trades missing) keep the estimate.
+ */
+function dayFactors(sorted: Trade[], orders: Orders, ledger: LedgerObligations): (date: string) => number {
+  const cash = new Map<string, number>();
+  const est = new Map<string, number>();
+  for (const t of sorted) {
+    if (t.segment !== "FO") continue;
+    const d = istDate(t.time);
+    cash.set(d, (cash.get(d) ?? 0) + (t.side === "SELL" ? 1 : -1) * t.quantity * t.price);
+    const c = sideCharges({ symbol: t.symbol, segment: t.segment, side: t.side, price: t.price, qty: t.quantity, order: orderKey(t), date: d, intraday: true }, orders);
+    est.set(d, (est.get(d) ?? 0) + c);
+  }
+  const f = new Map<string, number>();
+  for (const [d, e] of est) {
+    const obligation = ledger.get(d);
+    if (obligation === undefined || e <= 0) continue;
+    const actual = (cash.get(d) ?? 0) - obligation;
+    if (actual >= 0 && actual <= e * 2 + 100) f.set(d, actual / e);
+  }
+  return (d) => f.get(d) ?? 1;
+}
+
+function makeRoundTrip(lot: OpenLot, exit: Trade, quantity: number, orders?: Orders, factor?: (date: string) => number): RoundTrip {
   const instrument = instrumentType(lot.symbol, lot.segment);
   const entryDate = istDate(lot.time);
   const exitDate = istDate(exit.time);
@@ -91,6 +139,28 @@ function makeRoundTrip(lot: OpenLot, exit: Trade, quantity: number, orders?: Ord
   const buyPrice = long ? lot.price : exit.price;
   const sellPrice = long ? exit.price : lot.price;
   const grossPnl = round2((sellPrice - buyPrice) * quantity);
+  if (factor && lot.segment === "FO" && orders) {
+    // Charges per side, each scaled to that day's actual charges from the funds statement.
+    const entry = sideCharges({ symbol: lot.symbol, segment: lot.segment, side: long ? "BUY" : "SELL", price: lot.price, qty: quantity, order: lot.orderId, date: entryDate, intraday: true }, orders);
+    const exitC = sideCharges({ symbol: lot.symbol, segment: lot.segment, side: long ? "SELL" : "BUY", price: exit.price, qty: quantity, order: orderKey(exit), date: exitDate, intraday: true }, orders);
+    const charges = entry * factor(entryDate) + exitC * factor(exitDate);
+    return {
+      symbol: lot.symbol,
+      segment: lot.segment,
+      instrument,
+      direction: lot.direction,
+      quantity,
+      entryPrice: lot.price,
+      exitPrice: exit.price,
+      entryTime: lot.time,
+      exitTime: exit.time,
+      grossPnl,
+      charges: round2(charges),
+      netPnl: round2(grossPnl - charges),
+      holdingDays: Math.round((Date.parse(exitDate) - Date.parse(entryDate)) / 86_400_000),
+      intraday,
+    };
+  }
   const share = (key: string | undefined) => {
     const o = key ? orders?.get(key) : undefined;
     return o && o.qty > 0 ? (orderBrokerage({ instrument, intraday }, o.value) * quantity) / o.qty : undefined;
@@ -231,8 +301,8 @@ const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
  * Match all trades, then compute statistics over the round trips that pass `filter`.
  * Filtering happens after matching so a date or segment filter never breaks a buy/sell pair.
  */
-export function analyze(trades: Trade[], filter: (rt: RoundTrip) => boolean = () => true): Analytics {
-  const match = matchTrades(trades);
+export function analyze(trades: Trade[], filter: (rt: RoundTrip) => boolean = () => true, ledger?: LedgerObligations): Analytics {
+  const match = matchTrades(trades, ledger);
   const rts = match.roundTrips.filter(filter).sort((a, b) => a.exitTime.localeCompare(b.exitTime));
 
   const wins = rts.filter((r) => r.netPnl > 0);

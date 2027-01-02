@@ -1,10 +1,11 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { analyze } from "@/lib/analytics";
 import { fmtDate, inrSigned, pnlClass } from "@/lib/format";
 import { type Bucket, type Finding, buildInsightsFrom } from "@/lib/insights";
 import { istDate } from "@/lib/instruments";
+import { loadObligations } from "@/lib/roi";
 import { SHEET_ACCEPT } from "@/lib/read-sheet-file";
 import type { Trade } from "@/lib/types";
 import TradesTab from "./TradesTab";
@@ -15,12 +16,14 @@ const pctSigned = (n: number) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${Math.abs(
 
 export default function InsightsTab({
   trades,
+  userId,
   demo,
   onTradeFiles,
   onFetch,
   onClear,
 }: {
   trades: Trade[];
+  userId: string;
   demo: boolean;
   onTradeFiles: (files: File[]) => Promise<string>;
   onFetch?: () => Promise<{ ok: boolean; message: string }>;
@@ -32,7 +35,10 @@ export default function InsightsTab({
   const [showList, setShowList] = useState(false);
   const fileIn = useRef<HTMLInputElement>(null);
 
-  const allRts = useMemo(() => analyze(trades).roundTrips, [trades]);
+  // Same actual charges as the P&L screen, from the uploaded funds statement.
+  const [foMap, setFoMap] = useState<Map<string, number> | undefined>();
+  useEffect(() => setFoMap(loadObligations(userId)), [userId, trades]);
+  const allRts = useMemo(() => analyze(trades, undefined, foMap).roundTrips, [trades, foMap]);
   const { from, to } = range;
   const rts = useMemo(() => allRts.filter((r) => istDate(r.exitTime) >= from && istDate(r.exitTime) <= to), [allRts, from, to]);
   const ins = useMemo(() => buildInsightsFrom(rts), [rts]);

@@ -108,6 +108,7 @@ describe("funds statement", () => {
     const r = parseFundsStatement(rows);
     expect(r.skipped).toBe(0);
     expect(r.moves.map((m) => m.amount)).toEqual([-98000, 50000]);
+    expect(r.obligations).toEqual([{ date: "2026-06-02", amount: -2000 }]);
     expect(r.balances).toEqual([
       { date: "2026-06-01", cash: 100000 },
       { date: "2026-06-02", cash: 98000 },

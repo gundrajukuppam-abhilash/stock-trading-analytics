@@ -310,6 +310,7 @@ export default function Dashboard({
                 loaded && (
                   <InsightsTab
                     trades={allTrades}
+                    userId={userId}
                     demo={demo}
                     onTradeFiles={handleFiles}
                     onFetch={demo ? undefined : loadOverview}
