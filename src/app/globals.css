@@ -608,3 +608,5 @@ select { height: 36px; border: 1px solid var(--border-2); border-radius: 10px; b
   .m-header .btn { margin-left: auto; }
 }
 .phone-alerts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.plan-lines-toggle { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; margin-left: auto; }
+.plan-lines-toggle input { accent-color: var(--accent); width: 15px; height: 15px; margin: 0; }

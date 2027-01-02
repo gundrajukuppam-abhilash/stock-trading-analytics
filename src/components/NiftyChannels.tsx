@@ -110,6 +110,7 @@ export interface Item {
 
 const STORE = "tl_nifty_channels";
 const CF_ARM = "tl_confirm_alert";
+const PLAN_LINES = "tl_plan_lines";
 const OLD_STORE = "tl_nifty_channel";
 const LIVE_STORE = "tl_live_plan";
 /** While the market is open: candles every 15 seconds, the live price every 2 seconds. */
@@ -206,8 +207,13 @@ export default function NiftyChannels({ funds = null, headless = false, onSummar
   const [cfArm, setCfArm] = useState(false);
   useEffect(() => setCfArm(localStorage.getItem(CF_ARM) === "on"), []);
   const [strategy, setStrategy] = useStrategy();
-  /** The picked strategy's entry / stop / target lines are drawn only after a tap on it. */
-  const [planOnChart, setPlanOnChart] = useState(false);
+  /** The picked strategy's entry / stop / target lines on the chart: the checkbox under the chart (remembered), or a tap on the strategy. */
+  const [planOnChart, setPlanOnChartState] = useState(false);
+  useEffect(() => setPlanOnChartState(localStorage.getItem(PLAN_LINES) === "on"), []);
+  const setPlanOnChart = (on: boolean) => {
+    setPlanOnChartState(on);
+    localStorage.setItem(PLAN_LINES, on ? "on" : "off");
+  };
   /** Credit spread: the price of the level the user picked to sell at (levels renumber as price moves); null = nearest to spot. */
   const [spreadAt, setSpreadAt] = useState<number | null>(null);
   const [lotSizes, setLotSizes] = useState<Record<string, number>>({});
@@ -1095,6 +1101,12 @@ export default function NiftyChannels({ funds = null, headless = false, onSummar
             <i style={{ background: "none", borderTop: "2px dashed var(--text-2)", borderRadius: 0, height: 0, verticalAlign: 3 }} />
             Middle line
           </span>
+          {planCtx && (
+            <label className="plan-lines-toggle">
+              <input type="checkbox" checked={planOnChart} onChange={(e) => setPlanOnChart(e.target.checked)} />
+              Strategy levels · {STRATEGIES.find((x) => x.id === strategy)?.label}
+            </label>
+          )}
         </div>
         {brokenDrawn > 0 && <div className="muted small" style={{ marginTop: 6 }}>A channel you drew starts before this data — draw it again.</div>}
       </div>
