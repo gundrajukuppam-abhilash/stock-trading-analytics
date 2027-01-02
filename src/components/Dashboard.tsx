@@ -6,7 +6,6 @@ import { fromKiteTrades } from "@/lib/kite-adapters";
 import type { KiteHolding, KiteMargins, KiteOrder, KitePosition, KiteProfile, KiteTrade } from "@/lib/kite";
 import { mergeTrades, parseConsoleTradebook } from "@/lib/tradebook";
 import type { Trade } from "@/lib/types";
-import AccountTab from "./AccountTab";
 import HomeTab, { Lock, type Mode } from "./HomeTab";
 import AlgoTab from "./AlgoTab";
 import SignalsTab from "./SignalsTab";
@@ -23,11 +22,11 @@ export interface Overview {
   trades: KiteTrade[];
 }
 
-type Tab = "home" | "analysis" | "account" | "trades" | "signals" | "algo" | "nifty";
+type Tab = "home" | "analysis" | "trades" | "signals" | "algo" | "nifty";
 export type { Tab as DashboardTab };
 
 /** Screens that need a Zerodha login; guests see a short locked page instead. */
-const LOCKED: Tab[] = ["signals", "algo", "analysis", "account", "trades"];
+const LOCKED: Tab[] = ["signals", "algo", "analysis", "trades"];
 
 const initials = (name: string) =>
   name
@@ -74,7 +73,6 @@ export default function Dashboard({
   const [signalsSeen, setSignalsSeen] = useState(false);
   if (tab === "signals" && !signalsSeen) setSignalsSeen(true);
   const [overview, setOverview] = useState<Overview | null>(demo ? (demoOverview as Overview) : null);
-  const [overviewError, setOverviewError] = useState<string | null>(null);
   const [uploaded, setUploaded] = useState<Trade[]>([]);
   const [loaded, setLoaded] = useState(false);
 
@@ -82,7 +80,6 @@ export default function Dashboard({
   /** Reload account data from Kite. Resolves with a plain sentence saying what happened. */
   const loadOverview = useCallback(async (): Promise<{ ok: boolean; message: string }> => {
     if (demo || guest) return { ok: false, message: "Log in with Zerodha to fetch from Kite." };
-    setOverviewError(null);
     try {
       const res = await fetch("/api/kite/overview", { cache: "no-store" });
       if (res.status === 401) {
@@ -92,7 +89,6 @@ export default function Dashboard({
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
         const msg = json.error ?? `Zerodha didn't answer (error ${res.status}). Try again in a minute.`;
-        setOverviewError(msg);
         return { ok: false, message: msg };
       }
       setOverview(json);
@@ -106,7 +102,6 @@ export default function Dashboard({
       };
     } catch {
       const msg = "Couldn't reach Zerodha. Check your connection and try again.";
-      setOverviewError(msg);
       return { ok: false, message: msg };
     }
   }, [demo, guest]);
@@ -238,7 +233,7 @@ export default function Dashboard({
               Login
             </a>
           ) : (
-            <button className="m-avatar" aria-label="Account" onClick={() => go("account")}>
+            <button className="m-avatar" aria-label="Menu" onClick={() => setMoreOpen((o) => !o)}>
               {initials(userName)}
             </button>
           )}
@@ -295,19 +290,6 @@ export default function Dashboard({
                   />
                 )
               )}
-              {tab === "account" &&
-                (overviewError ? (
-                  <div className="card">
-                    <p className="neg">{overviewError}</p>
-                    <button className="btn" onClick={() => loadOverview()}>
-                      Retry
-                    </button>
-                  </div>
-                ) : overview ? (
-                  <AccountTab overview={overview} onRefresh={demo ? undefined : () => void loadOverview()} />
-                ) : (
-                  <div className="empty">Loading your account from Zerodha…</div>
-                ))}
               {tab === "trades" && <TradesTab trades={allTrades} />}
             </>
           )}
@@ -330,7 +312,6 @@ export default function Dashboard({
         {(
           [
             ["analysis", "P&L analysis", "pnl"],
-            ["account", "Account & positions", "account"],
             ["trades", "Trade log", "log"],
           ] as [Tab, string, IconName][]
         ).map(([k, label, icon]) => (
@@ -364,7 +345,7 @@ export default function Dashboard({
             </span>
           </button>
         ))}
-        <button aria-current={tab === "account" || tab === "trades" || tab === "analysis" ? "page" : undefined} aria-expanded={moreOpen} onClick={() => setMoreOpen((o) => !o)}>
+        <button aria-current={tab === "trades" || tab === "analysis" ? "page" : undefined} aria-expanded={moreOpen} onClick={() => setMoreOpen((o) => !o)}>
           <Icon name="more" />
           More
         </button>
@@ -377,7 +358,6 @@ const LOCK_TEXT: Partial<Record<Tab, string>> = {
   signals: "Scans all 50 Nifty stocks for Buy CE and Buy PE setups, using live prices from your Kite account.",
   algo: "Runs the channel strategy live or on paper, and backtests it, using your Kite account.",
   analysis: "Win rate, charges and drawdowns from your Zerodha trades.",
-  account: "Your funds, holdings, positions and orders, live from Kite.",
   trades: "Every closed trade from your Zerodha account, with charges.",
 };
 
@@ -418,7 +398,7 @@ function AuthButton({ demo }: { demo: boolean }) {
   );
 }
 
-type IconName = "home" | "nifty" | "signals" | "algo" | "pnl" | "account" | "log" | "more";
+type IconName = "home" | "nifty" | "signals" | "algo" | "pnl" | "log" | "more";
 const ICON_PATHS: Record<IconName, React.ReactNode> = {
   home: <path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" />,
   nifty: <path d="M3 3v18h18M7 14l4-4 3 3 5-6" />,
@@ -433,12 +413,6 @@ const ICON_PATHS: Record<IconName, React.ReactNode> = {
     <>
       <circle cx="12" cy="12" r="9" />
       <path d="M12 3v9l6 4" />
-    </>
-  ),
-  account: (
-    <>
-      <rect x="3" y="6" width="18" height="13" rx="2" />
-      <path d="M8 6V4h8v2" />
     </>
   ),
   log: <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />,
@@ -457,7 +431,6 @@ const NAV: [Tab, string, IconName][] = [
   ["signals", "Signals", "signals"],
   ["algo", "Algo trading", "algo"],
   ["analysis", "P&L analysis", "pnl"],
-  ["account", "Account & positions", "account"],
   ["trades", "Trade log", "log"],
 ];
 
@@ -467,6 +440,5 @@ const HEADS: Record<Tab, { kicker: string; title: string; sub: string }> = {
   signals: { kicker: "Signals", title: "Nifty 50 scan", sub: "Algo strategy on the index and all 50 stocks · calls are Buy CE or Buy PE only" },
   algo: { kicker: "Algo trading", title: "Auto-trade the channel strategy", sub: "Paper trade it live, backtest it, and tune the rules" },
   analysis: { kicker: "P&L", title: "Return on your capital", sub: "ROI on the money you actually used, from your Zerodha trades and uploads" },
-  account: { kicker: "Account & positions", title: "Your Zerodha account", sub: "Live from Kite" },
   trades: { kicker: "Trade log", title: "Every closed trade", sub: "Matched buys and sells, with Zerodha charges" },
 };

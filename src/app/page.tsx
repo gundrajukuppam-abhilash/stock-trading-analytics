@@ -1,7 +1,7 @@
 import Dashboard, { type DashboardTab } from "@/components/Dashboard";
 import { getSession } from "@/lib/session";
 
-const TABS: DashboardTab[] = ["home", "nifty", "signals", "algo", "analysis", "account", "trades"];
+const TABS: DashboardTab[] = ["home", "nifty", "signals", "algo", "analysis", "trades"];
 
 /** One app for everyone: guests get the free screens, a Zerodha login unlocks the rest. Opens on Home. */
 export default async function Home({ searchParams }: { searchParams: Promise<{ error?: string; view?: string }> }) {
